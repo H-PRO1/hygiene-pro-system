@@ -1,12 +1,13 @@
 <!DOCTYPE html>
-<!-- HYGIENE PRO CUSTOMER APP v10.3.8 -->
+<!-- HYGIENE PRO CUSTOMER APP v10.3.9 -->
+<!-- v10.3.9: SPEED - WHERE queries αντί full scan για γρήγορη σύνδεση Firebase -->
 <!-- v10.3.8: FIX - MERGE cloud data instead of REPLACE to prevent data loss -->
 <!-- v10.3.6: FIX - customerDocId uses license.phone ALWAYS (prevents duplicate store_data) -->
 <html lang="el">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hygiene Pro System v10.3.8</title>
+    <title>Hygiene Pro System v10.3.9</title>
     
     <!-- LZ-String Compression Library -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
@@ -2230,6 +2231,7 @@
         // v10.3.2: Ψάχνει με ΤΗΛΕΦΩΝΟ (όχι κωδικό) για να μην κλειδώνει μετά από ανανέωση
         // v10.3.2: Επίσης ελέγχει αν ο πελάτης είναι σε αναστολή (suspended)
         // v10.3.7: Επιστρέφει και το isDemo flag
+        // ✅ v10.3.9: SPEED - WHERE queries αντί full scan
         async function checkLicenseInCRM(licenseKey) {
             if (!db) return { exists: true, suspended: false, isDemo: false }; // If no Firebase, allow (offline mode)
 
@@ -2237,14 +2239,15 @@
                 // v10.3.2: Παίρνουμε το τηλέφωνο από το τοπικό license
                 const currentPhone = (systemData.license?.phone || '').replace(/\D/g, '');
 
-                const snapshot = await db.collection('customers').get();
-                for (const doc of snapshot.docs) {
-                    const customer = doc.data();
-                    const crmPhone = (customer.phone || '').replace(/\D/g, '');
+                // ✅ v10.3.9: WHERE query για τηλέφωνο - πολύ πιο γρήγορο!
+                if (currentPhone && currentPhone.length > 0) {
+                    console.log('🔍 [v10.3.9] Fast CRM check by phone:', currentPhone);
+                    const phoneSnapshot = await db.collection('customers')
+                        .where('phone', '==', currentPhone)
+                        .get();
 
-                    // v10.3.2: Ψάχνουμε με ΤΗΛΕΦΩΝΟ αντί για κωδικό
-                    // Έτσι αν ο κωδικός άλλαξε (ανανέωση), ο πελάτης ΔΕΝ κλειδώνεται
-                    if (crmPhone === currentPhone && currentPhone.length > 0) {
+                    for (const doc of phoneSnapshot.docs) {
+                        const customer = doc.data();
                         // v10.3.2: Έλεγχος suspended flag
                         if (customer.suspended === true) {
                             console.log('⏸️ Customer found but SUSPENDED in CRM');
@@ -2252,24 +2255,27 @@
                         }
                         // v10.3.7: Έλεγχος isDemo flag
                         const isDemo = customer.isDemo === true;
-                        console.log('✅ Customer found in CRM by phone (active)', isDemo ? '- DEMO' : '');
+                        console.log('✅ [v10.3.9] Customer found in CRM by phone (active)', isDemo ? '- DEMO' : '');
                         return { exists: true, suspended: false, isDemo: isDemo };
                     }
                 }
 
-                // Fallback: Ψάξε και με κωδικό (για παλιούς πελάτες χωρίς τηλέφωνο)
-                for (const doc of snapshot.docs) {
+                // ✅ v10.3.9: Fallback WHERE query για κωδικό (για παλιούς πελάτες χωρίς τηλέφωνο)
+                console.log('🔍 [v10.3.9] Fast CRM check by license code');
+                const codeSnapshot = await db.collection('customers')
+                    .where('licenseCode', '==', licenseKey)
+                    .get();
+
+                for (const doc of codeSnapshot.docs) {
                     const customer = doc.data();
-                    if (customer.licenseCode === licenseKey) {
-                        if (customer.suspended === true) {
-                            console.log('⏸️ License found but SUSPENDED in CRM');
-                            return { exists: true, suspended: true, isDemo: false };
-                        }
-                        // v10.3.7: Έλεγχος isDemo flag
-                        const isDemo = customer.isDemo === true;
-                        console.log('✅ License found in CRM (active)', isDemo ? '- DEMO' : '');
-                        return { exists: true, suspended: false, isDemo: isDemo };
+                    if (customer.suspended === true) {
+                        console.log('⏸️ License found but SUSPENDED in CRM');
+                        return { exists: true, suspended: true, isDemo: false };
                     }
+                    // v10.3.7: Έλεγχος isDemo flag
+                    const isDemo = customer.isDemo === true;
+                    console.log('✅ [v10.3.9] License found in CRM (active)', isDemo ? '- DEMO' : '');
+                    return { exists: true, suspended: false, isDemo: isDemo };
                 }
 
                 console.log('❌ Customer NOT found in CRM');
@@ -2281,21 +2287,27 @@
         }
 
         // ☁️ Check if CRM has a renewed license for this customer (by phone)
+        // ✅ v10.3.9: SPEED - WHERE query αντί full scan
         async function checkForRenewalInFirebase() {
             if (!db) return null;
-            
+
             try {
                 const currentPhone = (systemData.license?.phone || '').replace(/\D/g, '');
                 if (!currentPhone) return null;
-                
-                const snapshot = await db.collection('customers').get();
+
+                console.log('🔍 [v10.3.9] Fast renewal check for phone:', currentPhone);
+
+                // ✅ v10.3.9: WHERE query - πολύ πιο γρήγορο!
+                const snapshot = await db.collection('customers')
+                    .where('phone', '==', currentPhone)
+                    .get();
+
                 for (const doc of snapshot.docs) {
                     const customer = doc.data();
-                    const crmPhone = (customer.phone || '').replace(/\D/g, '');
-                    
-                    // Match by phone number
-                    if (crmPhone === currentPhone && customer.licenseCode && customer.licenseCode !== systemData.license.key) {
-                        console.log('🔄 Found renewed license in CRM for:', customer.companyName);
+
+                    // Check if this is a renewed license (different code)
+                    if (customer.licenseCode && customer.licenseCode !== systemData.license.key) {
+                        console.log('🔄 [v10.3.9] Found renewed license in CRM for:', customer.companyName);
                         return customer;
                     }
                 }
@@ -2308,27 +2320,30 @@
 
         // ✅ v10.3.5: BACKUP PHONE - Εύρεση πελάτη με backup τηλέφωνο
         // Χρησιμοποιείται όταν χαθεί το license αλλά υπάρχει αποθηκευμένο τηλέφωνο
+        // ✅ v10.3.9: SPEED - WHERE query αντί full scan
         async function findCustomerByBackupPhone(backupPhone) {
             if (!db || !backupPhone) return null;
 
             try {
                 const cleanPhone = backupPhone.replace(/\D/g, '');
-                console.log('🔍 [v10.3.5] Searching CRM for backup phone:', cleanPhone);
+                console.log('🔍 [v10.3.9] Fast search for backup phone:', cleanPhone);
 
-                const snapshot = await db.collection('customers').get();
+                // ✅ v10.3.9: WHERE query - πολύ πιο γρήγορο!
+                const snapshot = await db.collection('customers')
+                    .where('phone', '==', cleanPhone)
+                    .get();
+
                 for (const doc of snapshot.docs) {
                     const customer = doc.data();
-                    const crmPhone = (customer.phone || '').replace(/\D/g, '');
-
-                    if (crmPhone === cleanPhone && customer.licenseCode) {
-                        console.log('✅ [v10.3.5] Found customer by backup phone:', customer.companyName);
+                    if (customer.licenseCode) {
+                        console.log('✅ [v10.3.9] Found customer by backup phone:', customer.companyName);
                         return customer;
                     }
                 }
-                console.log('ℹ️ [v10.3.5] No customer found for backup phone');
+                console.log('ℹ️ [v10.3.9] No customer found for backup phone');
                 return null;
             } catch (e) {
-                console.log('⚠️ [v10.3.5] Backup phone search error:', e);
+                console.log('⚠️ [v10.3.9] Backup phone search error:', e);
                 return null;
             }
         }
