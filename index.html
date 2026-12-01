@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<!-- HYGIENE PRO CUSTOMER APP v10.3.7 -->
-<!-- v10.3.7: DEMO toggle badge - customers marked as DEMO show clickable toggle -->
+<!-- HYGIENE PRO CUSTOMER APP v10.3.8 -->
+<!-- v10.3.8: FIX - MERGE cloud data instead of REPLACE to prevent data loss -->
 <!-- v10.3.6: FIX - customerDocId uses license.phone ALWAYS (prevents duplicate store_data) -->
 <html lang="el">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hygiene Pro System v10.3.7</title>
+    <title>Hygiene Pro System v10.3.8</title>
     
     <!-- LZ-String Compression Library -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
@@ -2431,51 +2431,108 @@
         }
         
         // ☁️ NEW: Load data from Firebase for new device sync
-        // ✅ v10.3.5: FIREBASE PRIORITY - Φορτώνει ΠΑΝΤΑ από Firebase
+        // ✅ v10.3.8: SMART MERGE - Συγχωνεύει cloud + local για αποφυγή απώλειας δεδομένων
         async function loadFromFirebaseAlways() {
             if (!db || !customerDocId) {
-                console.log('⚠️ [v10.3.5] Cannot load from Firebase - db or customerDocId missing');
+                console.log('⚠️ [v10.3.8] Cannot load from Firebase - db or customerDocId missing');
                 return false;
             }
 
             try {
-                console.log('☁️ [v10.3.5] FIREBASE PRIORITY - Loading data from cloud...');
-                console.log('☁️ [v10.3.5] CustomerDocId:', customerDocId);
+                console.log('☁️ [v10.3.8] SMART MERGE - Loading data from cloud...');
+                console.log('☁️ [v10.3.8] CustomerDocId:', customerDocId);
 
                 const doc = await db.collection('store_data').doc(customerDocId).get();
 
                 if (doc.exists) {
                     const cloudData = doc.data();
-                    console.log('☁️ [v10.3.5] Found cloud data!');
+                    console.log('☁️ [v10.3.8] Found cloud data - starting SMART MERGE...');
 
-                    // ✅ FIREBASE PRIORITY: Cloud data REPLACES local data
+                    // ✅ v10.3.8: SMART MERGE - Κρατάει τα ΠΕΡΙΣΣΟΤΕΡΑ δεδομένα (αποτρέπει απώλεια!)
+                    // Helper function για merge arrays με unique IDs
+                    function mergeRecords(localArr, cloudArr, name) {
+                        const local = localArr || [];
+                        const cloud = cloudArr || [];
+
+                        if (local.length === 0 && cloud.length > 0) {
+                            console.log(`☁️ [v10.3.8] ${name}: Local empty, using cloud (${cloud.length} records)`);
+                            return cloud;
+                        }
+                        if (cloud.length === 0) {
+                            console.log(`☁️ [v10.3.8] ${name}: Cloud empty, keeping local (${local.length} records)`);
+                            return local;
+                        }
+
+                        // Merge by ID - keep all unique records
+                        const idSet = new Set();
+                        const merged = [];
+
+                        // Add all local records first
+                        local.forEach(r => {
+                            if (r.id && !idSet.has(r.id)) {
+                                idSet.add(r.id);
+                                merged.push(r);
+                            }
+                        });
+
+                        // Add cloud records that don't exist locally
+                        cloud.forEach(r => {
+                            if (r.id && !idSet.has(r.id)) {
+                                idSet.add(r.id);
+                                merged.push(r);
+                            }
+                        });
+
+                        console.log(`☁️ [v10.3.8] ${name}: MERGED local(${local.length}) + cloud(${cloud.length}) = ${merged.length} unique records`);
+                        return merged;
+                    }
+
+                    // Equipment - use cloud if more (usually same)
                     if (cloudData.equipment && cloudData.equipment.length > 0) {
-                        systemData.equipment = cloudData.equipment;
-                        console.log('☁️ [v10.3.5] Loaded equipment from cloud:', cloudData.equipment.length, 'items');
+                        if (!systemData.equipment || systemData.equipment.length === 0) {
+                            systemData.equipment = cloudData.equipment;
+                            console.log('☁️ [v10.3.8] Equipment: Using cloud (local empty):', cloudData.equipment.length, 'items');
+                        } else {
+                            console.log('☁️ [v10.3.8] Equipment: Keeping local:', systemData.equipment.length, 'items');
+                        }
                     }
+
+                    // Temperatures - MERGE to prevent data loss!
                     if (cloudData.temperatures && cloudData.temperatures.length > 0) {
-                        systemData.temperatures = cloudData.temperatures;
-                        console.log('☁️ [v10.3.5] Loaded temperatures from cloud:', cloudData.temperatures.length, 'records');
+                        systemData.temperatures = mergeRecords(systemData.temperatures, cloudData.temperatures, 'Temperatures');
                     }
+
+                    // Cleaning - MERGE to prevent data loss!
                     if (cloudData.cleaning && cloudData.cleaning.length > 0) {
-                        systemData.cleaning = cloudData.cleaning;
-                        console.log('☁️ [v10.3.5] Loaded cleaning from cloud:', cloudData.cleaning.length, 'records');
+                        systemData.cleaning = mergeRecords(systemData.cleaning, cloudData.cleaning, 'Cleaning');
                     }
+
+                    // C3 Records - MERGE to prevent data loss!
                     if (cloudData.c3Records && cloudData.c3Records.length > 0) {
-                        systemData.c3Records = cloudData.c3Records;
-                        console.log('☁️ [v10.3.5] Loaded C3 records from cloud:', cloudData.c3Records.length, 'records');
+                        systemData.c3Records = mergeRecords(systemData.c3Records, cloudData.c3Records, 'C3 Records');
                     }
+                    // Cleaning Settings - use cloud if local empty/default
                     if (cloudData.cleaningSettings) {
-                        systemData.cleaningSettings = cloudData.cleaningSettings;
-                        console.log('☁️ [v10.3.5] Loaded cleaning settings from cloud');
+                        if (!systemData.cleaningSettings || !systemData.cleaningSettings.fields) {
+                            systemData.cleaningSettings = cloudData.cleaningSettings;
+                            console.log('☁️ [v10.3.8] Cleaning settings: Using cloud');
+                        } else {
+                            console.log('☁️ [v10.3.8] Cleaning settings: Keeping local');
+                        }
                     }
+                    // Staff - use cloud if local empty
                     if (cloudData.staff && cloudData.staff.length > 0) {
-                        systemData.staff = cloudData.staff;
-                        console.log('☁️ [v10.3.5] Loaded staff from cloud:', cloudData.staff.length, 'members');
+                        if (!systemData.staff || systemData.staff.length === 0) {
+                            systemData.staff = cloudData.staff;
+                            console.log('☁️ [v10.3.8] Staff: Using cloud (local empty):', cloudData.staff.length, 'members');
+                        } else {
+                            console.log('☁️ [v10.3.8] Staff: Keeping local:', systemData.staff.length, 'members');
+                        }
                     }
+
+                    // Pest Control - MERGE to prevent data loss!
                     if (cloudData.pestControl && cloudData.pestControl.length > 0) {
-                        systemData.pestControl = cloudData.pestControl;
-                        console.log('☁️ [v10.3.5] Loaded pest control from cloud:', cloudData.pestControl.length, 'records');
+                        systemData.pestControl = mergeRecords(systemData.pestControl, cloudData.pestControl, 'Pest Control');
                     }
                     if (cloudData.businessInfo) {
                         // Merge business info, keeping license-related local values
@@ -2485,25 +2542,25 @@
                         // Keep license values if they exist locally
                         if (localName) systemData.businessInfo.name = localName;
                         if (localPhone) systemData.businessInfo.phone = localPhone;
-                        console.log('☁️ [v10.3.5] Loaded business info from cloud');
+                        console.log('☁️ [v10.3.8] Business info: Merged');
                     }
 
                     // ✅ Mark setup as complete if we have equipment
                     if (systemData.equipment && systemData.equipment.length > 0) {
                         systemData.setupComplete = true;
-                        console.log('☁️ [v10.3.5] Setup marked as complete (has equipment)');
+                        console.log('☁️ [v10.3.8] Setup marked as complete');
                     }
 
                     // Save to localStorage as backup
                     saveData();
-                    console.log('✅ [v10.3.5] FIREBASE PRIORITY - Cloud data loaded successfully!');
+                    console.log('✅ [v10.3.8] SMART MERGE complete - data synced safely!');
                     return true;
                 } else {
-                    console.log('ℹ️ [v10.3.5] No cloud data found for this customer - new setup needed');
+                    console.log('ℹ️ [v10.3.8] No cloud data found for this customer - new setup needed');
                     return false;
                 }
             } catch (e) {
-                console.log('⚠️ [v10.3.5] Firebase load error:', e);
+                console.log('⚠️ [v10.3.8] Firebase load error:', e);
                 return false;
             }
         }
