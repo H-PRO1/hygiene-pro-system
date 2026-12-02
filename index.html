@@ -1,13 +1,13 @@
 <!DOCTYPE html>
-<!-- HYGIENE PRO CUSTOMER APP v10.3.10 -->
-<!-- v10.3.10: FIX - Διαβάζει compressed δεδομένα από Firebase + backward compatible -->
+<!-- HYGIENE PRO CUSTOMER APP v10.3.11 -->
+<!-- v10.3.11: COMPRESSION - Συμπίεση + Αποσυμπίεση Firebase (~90% μείωση μεγέθους) -->
 <!-- v10.3.8: FIX - MERGE cloud data instead of REPLACE to prevent data loss -->
 <!-- v10.3.6: FIX - customerDocId uses license.phone ALWAYS (prevents duplicate store_data) -->
 <html lang="el">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hygiene Pro System v10.3.10</title>
+    <title>Hygiene Pro System v10.3.11</title>
     
     <!-- LZ-String Compression Library -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
@@ -2415,16 +2415,16 @@
 
         // Save data to Firebase (BACKUP ONLY - does NOT affect local data)
         // 🛡️ v10.0.6: ΠΡΟΣΤΑΣΙΑ - ΔΕΝ κάνει save αν τα δεδομένα είναι κενά!
+        // 🗜️ v10.3.11: ΣΥΜΠΙΕΣΗ - LZ-String compression (~90% μείωση μεγέθους)
         async function saveToFirebase() {
             if (!db || !customerDocId) return;
-            
+
             // 🛡️ v10.0.6 PROTECTION: ΠΟΤΕ μην κάνεις save κενά δεδομένα!
-            // Αυτό προστατεύει από το να αντικατασταθούν πραγματικά δεδομένα με ΤΙΠΟΤΑ
             if (!systemData.equipment || systemData.equipment.length === 0) {
                 console.log('⚠️ [saveToFirebase] BLOCKED - equipment is empty! Will not overwrite cloud data.');
                 return;
             }
-            
+
             try {
                 const firebaseData = {
                     businessInfo: systemData.businessInfo,
@@ -2437,9 +2437,26 @@
                     cleaningSettings: systemData.cleaningSettings || {},
                     lastSync: new Date().toISOString()
                 };
-                
-                await db.collection('store_data').doc(customerDocId).set(firebaseData, { merge: true });
-                console.log('☁️ Backup saved to Firebase');
+
+                // 🗜️ v10.3.11: ΣΥΜΠΙΕΣΗ με LZ-String
+                const jsonString = JSON.stringify(firebaseData);
+                const originalSize = new Blob([jsonString]).size;
+                const compressed = LZString.compressToUTF16(jsonString);
+                const compressedSize = new Blob([compressed]).size;
+                const reduction = ((1 - compressedSize / originalSize) * 100).toFixed(1);
+
+                console.log(`🗜️ [v10.3.11] Compression: ${(originalSize/1024).toFixed(0)}KB → ${(compressedSize/1024).toFixed(0)}KB (${reduction}% reduction)`);
+
+                // Αποθήκευση συμπιεσμένων δεδομένων με flag
+                await db.collection('store_data').doc(customerDocId).set({
+                    compressed: true,
+                    data: compressed,
+                    lastSync: new Date().toISOString(),
+                    originalSize: originalSize,
+                    compressedSize: compressedSize
+                });
+
+                console.log('☁️ [v10.3.11] Compressed backup saved to Firebase');
             } catch (e) {
                 console.log('⚠️ Firebase backup error:', e);
             }
