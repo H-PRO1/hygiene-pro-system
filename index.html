@@ -1,13 +1,13 @@
 <!DOCTYPE html>
-<!-- HYGIENE PRO CUSTOMER APP v10.3.9 -->
-<!-- v10.3.9: SPEED - WHERE queries αντί full scan για γρήγορη σύνδεση Firebase -->
+<!-- HYGIENE PRO CUSTOMER APP v10.3.10 -->
+<!-- v10.3.10: FIX - Διαβάζει compressed δεδομένα από Firebase + backward compatible -->
 <!-- v10.3.8: FIX - MERGE cloud data instead of REPLACE to prevent data loss -->
 <!-- v10.3.6: FIX - customerDocId uses license.phone ALWAYS (prevents duplicate store_data) -->
 <html lang="el">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hygiene Pro System v10.3.9</title>
+    <title>Hygiene Pro System v10.3.10</title>
     
     <!-- LZ-String Compression Library -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
@@ -2460,8 +2460,28 @@
                 const doc = await db.collection('store_data').doc(customerDocId).get();
 
                 if (doc.exists) {
-                    const cloudData = doc.data();
-                    console.log('☁️ [v10.3.8] Found cloud data - starting SMART MERGE...');
+                    let cloudData = doc.data();
+
+                    // 🗜️ v10.3.10: ΑΠΟΣΥΜΠΙΕΣΗ αν τα δεδομένα είναι compressed
+                    if (cloudData.compressed === true && cloudData.data) {
+                        console.log('🗜️ [v10.3.10] Compressed data detected - decompressing...');
+                        try {
+                            const decompressed = LZString.decompressFromUTF16(cloudData.data);
+                            if (decompressed) {
+                                cloudData = JSON.parse(decompressed);
+                                console.log('✅ [v10.3.10] Decompression successful!');
+                            } else {
+                                console.log('⚠️ [v10.3.10] Decompression returned null - using raw data');
+                            }
+                        } catch (decompressError) {
+                            console.log('⚠️ [v10.3.10] Decompression failed:', decompressError.message);
+                            // Συνεχίζουμε με τα raw data
+                        }
+                    } else {
+                        console.log('📦 [v10.3.10] Data is NOT compressed - reading directly');
+                    }
+
+                    console.log('☁️ [v10.3.10] Found cloud data - starting SMART MERGE...');
 
                     // ✅ v10.3.8: SMART MERGE - Κρατάει τα ΠΕΡΙΣΣΟΤΕΡΑ δεδομένα (αποτρέπει απώλεια!)
                     // Helper function για merge arrays με unique IDs
