@@ -1,20 +1,20 @@
 // ============================================
-// SIMPLE & EFFECTIVE SERVICE WORKER (v8.0)
+// SIMPLE & EFFECTIVE SERVICE WORKER (v10.3.11)
 // RULE: Never cache index.html - Always fresh!
 // ============================================
 
-const CACHE_NAME = 'hygiene-pro-v8.0';
+const CACHE_NAME = 'hygiene-pro-v10.3.11';
 
 // Install event
 self.addEventListener('install', event => {
-    console.log('🔧 [v8.0] SW installing...');
+    console.log('🔧 [v10.3.11] SW installing...');
     self.skipWaiting();
 });
 
 // Activate event - clean old caches
 self.addEventListener('activate', event => {
-    console.log('🚀 [v8.0] SW activating...');
-    
+    console.log('🚀 [v10.3.11] SW activating...');
+
     event.waitUntil(
         caches.keys().then(cacheNames => {
             return Promise.all(
@@ -27,7 +27,7 @@ self.addEventListener('activate', event => {
             );
         }).then(() => {
             self.clients.claim();
-            console.log('✅ [v8.0] SW activated');
+            console.log('✅ [v10.3.11] SW activated');
         })
     );
 });
@@ -36,13 +36,13 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
     const { request } = event;
     const url = new URL(request.url);
-    
+
     // Skip non-GET
     if (request.method !== 'GET') return;
-    
-    // Skip external resources
+
+    // Skip external resources (Firebase, CDNs, etc)
     if (url.origin !== location.origin) return;
-    
+
     // ============================================
     // RULE 1: index.html - NEVER CACHE - ALWAYS FRESH
     // ============================================
@@ -51,16 +51,16 @@ self.addEventListener('fetch', event => {
             fetch(request, { cache: 'no-store' })
                 .then(response => {
                     if (response && response.status === 200) {
-                        console.log('🌐 [v8.0] Fresh index.html from network');
+                        console.log('🌐 [v10.3.11] Fresh index.html from network');
                         return response;
                     }
                     throw new Error('Bad response');
                 })
                 .catch(() => {
-                    console.log('⚠️ [v8.0] Offline - showing offline page');
+                    console.log('⚠️ [v10.3.11] Offline - showing offline page');
                     return new Response(
                         '<h1>⚠️ Offline</h1><p>Δεν μπορώ να συνδεθώ. Παρακαλώ δοκιμάστε αργότερα.</p>',
-                        { 
+                        {
                             status: 503,
                             headers: { 'Content-Type': 'text/html' }
                         }
@@ -69,7 +69,7 @@ self.addEventListener('fetch', event => {
         );
         return;
     }
-    
+
     // ============================================
     // RULE 2: Static assets - CACHE FIRST
     // ============================================
@@ -77,10 +77,10 @@ self.addEventListener('fetch', event => {
         caches.match(request).then(response => {
             // Found in cache - return it
             if (response) {
-                console.log('📦 [v8.0] Cached:', request.url);
+                console.log('📦 [v10.3.11] Cached:', request.url);
                 return response;
             }
-            
+
             // Not in cache - fetch from network
             return fetch(request, { cache: 'no-store' })
                 .then(response => {
@@ -88,22 +88,22 @@ self.addEventListener('fetch', event => {
                     if (!response || response.status !== 200) {
                         return response;
                     }
-                    
+
                     // Cache successful response
                     const cache = caches.open(CACHE_NAME);
                     cache.then(c => {
                         c.put(request, response.clone());
-                        console.log('💾 [v8.0] Cached:', request.url);
+                        console.log('💾 [v10.3.11] Cached:', request.url);
                     });
-                    
+
                     return response;
                 })
                 .catch(() => {
-                    console.log('⚠️ [v8.0] Offline - no cache for:', request.url);
+                    console.log('⚠️ [v10.3.11] Offline - no cache for:', request.url);
                     return new Response('Offline', { status: 503 });
                 });
         })
     );
 });
 
-console.log('✅ [v8.0] SIMPLE & EFFECTIVE Service Worker - index.html NEVER cached!');
+console.log('✅ [v10.3.11] SIMPLE & EFFECTIVE Service Worker - index.html NEVER cached!');
