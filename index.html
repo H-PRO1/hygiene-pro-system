@@ -1,12 +1,13 @@
 <!DOCTYPE html>
-<!-- HYGIENE PRO CUSTOMER APP v10.3.10 -->
-<!-- v10.3.10: COMPRESSION - LZ-String συμπίεση για Firebase (90% μείωση) + Backup στο cloud -->
+<!-- HYGIENE PRO CUSTOMER APP v10.3.9 -->
+<!-- v10.3.9: SPEED - WHERE queries αντί full scan για γρήγορη σύνδεση Firebase -->
+<!-- v10.3.8: FIX - MERGE cloud data instead of REPLACE to prevent data loss -->
 <!-- v10.3.6: FIX - customerDocId uses license.phone ALWAYS (prevents duplicate store_data) -->
 <html lang="el">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hygiene Pro System v10.3.10</title>
+    <title>Hygiene Pro System v10.3.9</title>
     
     <!-- LZ-String Compression Library -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
@@ -2230,6 +2231,7 @@
         // v10.3.2: Ψάχνει με ΤΗΛΕΦΩΝΟ (όχι κωδικό) για να μην κλειδώνει μετά από ανανέωση
         // v10.3.2: Επίσης ελέγχει αν ο πελάτης είναι σε αναστολή (suspended)
         // v10.3.7: Επιστρέφει και το isDemo flag
+        // ✅ v10.3.9: SPEED - WHERE queries αντί full scan
         async function checkLicenseInCRM(licenseKey) {
             if (!db) return { exists: true, suspended: false, isDemo: false }; // If no Firebase, allow (offline mode)
 
@@ -2237,14 +2239,15 @@
                 // v10.3.2: Παίρνουμε το τηλέφωνο από το τοπικό license
                 const currentPhone = (systemData.license?.phone || '').replace(/\D/g, '');
 
-                const snapshot = await db.collection('customers').get();
-                for (const doc of snapshot.docs) {
-                    const customer = doc.data();
-                    const crmPhone = (customer.phone || '').replace(/\D/g, '');
+                // ✅ v10.3.9: WHERE query για τηλέφωνο - πολύ πιο γρήγορο!
+                if (currentPhone && currentPhone.length > 0) {
+                    console.log('🔍 [v10.3.9] Fast CRM check by phone:', currentPhone);
+                    const phoneSnapshot = await db.collection('customers')
+                        .where('phone', '==', currentPhone)
+                        .get();
 
-                    // v10.3.2: Ψάχνουμε με ΤΗΛΕΦΩΝΟ αντί για κωδικό
-                    // Έτσι αν ο κωδικός άλλαξε (ανανέωση), ο πελάτης ΔΕΝ κλειδώνεται
-                    if (crmPhone === currentPhone && currentPhone.length > 0) {
+                    for (const doc of phoneSnapshot.docs) {
+                        const customer = doc.data();
                         // v10.3.2: Έλεγχος suspended flag
                         if (customer.suspended === true) {
                             console.log('⏸️ Customer found but SUSPENDED in CRM');
@@ -2252,24 +2255,27 @@
                         }
                         // v10.3.7: Έλεγχος isDemo flag
                         const isDemo = customer.isDemo === true;
-                        console.log('✅ Customer found in CRM by phone (active)', isDemo ? '- DEMO' : '');
+                        console.log('✅ [v10.3.9] Customer found in CRM by phone (active)', isDemo ? '- DEMO' : '');
                         return { exists: true, suspended: false, isDemo: isDemo };
                     }
                 }
 
-                // Fallback: Ψάξε και με κωδικό (για παλιούς πελάτες χωρίς τηλέφωνο)
-                for (const doc of snapshot.docs) {
+                // ✅ v10.3.9: Fallback WHERE query για κωδικό (για παλιούς πελάτες χωρίς τηλέφωνο)
+                console.log('🔍 [v10.3.9] Fast CRM check by license code');
+                const codeSnapshot = await db.collection('customers')
+                    .where('licenseCode', '==', licenseKey)
+                    .get();
+
+                for (const doc of codeSnapshot.docs) {
                     const customer = doc.data();
-                    if (customer.licenseCode === licenseKey) {
-                        if (customer.suspended === true) {
-                            console.log('⏸️ License found but SUSPENDED in CRM');
-                            return { exists: true, suspended: true, isDemo: false };
-                        }
-                        // v10.3.7: Έλεγχος isDemo flag
-                        const isDemo = customer.isDemo === true;
-                        console.log('✅ License found in CRM (active)', isDemo ? '- DEMO' : '');
-                        return { exists: true, suspended: false, isDemo: isDemo };
+                    if (customer.suspended === true) {
+                        console.log('⏸️ License found but SUSPENDED in CRM');
+                        return { exists: true, suspended: true, isDemo: false };
                     }
+                    // v10.3.7: Έλεγχος isDemo flag
+                    const isDemo = customer.isDemo === true;
+                    console.log('✅ [v10.3.9] License found in CRM (active)', isDemo ? '- DEMO' : '');
+                    return { exists: true, suspended: false, isDemo: isDemo };
                 }
 
                 console.log('❌ Customer NOT found in CRM');
@@ -2281,21 +2287,27 @@
         }
 
         // ☁️ Check if CRM has a renewed license for this customer (by phone)
+        // ✅ v10.3.9: SPEED - WHERE query αντί full scan
         async function checkForRenewalInFirebase() {
             if (!db) return null;
-            
+
             try {
                 const currentPhone = (systemData.license?.phone || '').replace(/\D/g, '');
                 if (!currentPhone) return null;
-                
-                const snapshot = await db.collection('customers').get();
+
+                console.log('🔍 [v10.3.9] Fast renewal check for phone:', currentPhone);
+
+                // ✅ v10.3.9: WHERE query - πολύ πιο γρήγορο!
+                const snapshot = await db.collection('customers')
+                    .where('phone', '==', currentPhone)
+                    .get();
+
                 for (const doc of snapshot.docs) {
                     const customer = doc.data();
-                    const crmPhone = (customer.phone || '').replace(/\D/g, '');
-                    
-                    // Match by phone number
-                    if (crmPhone === currentPhone && customer.licenseCode && customer.licenseCode !== systemData.license.key) {
-                        console.log('🔄 Found renewed license in CRM for:', customer.companyName);
+
+                    // Check if this is a renewed license (different code)
+                    if (customer.licenseCode && customer.licenseCode !== systemData.license.key) {
+                        console.log('🔄 [v10.3.9] Found renewed license in CRM for:', customer.companyName);
                         return customer;
                     }
                 }
@@ -2308,27 +2320,30 @@
 
         // ✅ v10.3.5: BACKUP PHONE - Εύρεση πελάτη με backup τηλέφωνο
         // Χρησιμοποιείται όταν χαθεί το license αλλά υπάρχει αποθηκευμένο τηλέφωνο
+        // ✅ v10.3.9: SPEED - WHERE query αντί full scan
         async function findCustomerByBackupPhone(backupPhone) {
             if (!db || !backupPhone) return null;
 
             try {
                 const cleanPhone = backupPhone.replace(/\D/g, '');
-                console.log('🔍 [v10.3.5] Searching CRM for backup phone:', cleanPhone);
+                console.log('🔍 [v10.3.9] Fast search for backup phone:', cleanPhone);
 
-                const snapshot = await db.collection('customers').get();
+                // ✅ v10.3.9: WHERE query - πολύ πιο γρήγορο!
+                const snapshot = await db.collection('customers')
+                    .where('phone', '==', cleanPhone)
+                    .get();
+
                 for (const doc of snapshot.docs) {
                     const customer = doc.data();
-                    const crmPhone = (customer.phone || '').replace(/\D/g, '');
-
-                    if (crmPhone === cleanPhone && customer.licenseCode) {
-                        console.log('✅ [v10.3.5] Found customer by backup phone:', customer.companyName);
+                    if (customer.licenseCode) {
+                        console.log('✅ [v10.3.9] Found customer by backup phone:', customer.companyName);
                         return customer;
                     }
                 }
-                console.log('ℹ️ [v10.3.5] No customer found for backup phone');
+                console.log('ℹ️ [v10.3.9] No customer found for backup phone');
                 return null;
             } catch (e) {
-                console.log('⚠️ [v10.3.5] Backup phone search error:', e);
+                console.log('⚠️ [v10.3.9] Backup phone search error:', e);
                 return null;
             }
         }
@@ -2400,16 +2415,16 @@
 
         // Save data to Firebase (BACKUP ONLY - does NOT affect local data)
         // 🛡️ v10.0.6: ΠΡΟΣΤΑΣΙΑ - ΔΕΝ κάνει save αν τα δεδομένα είναι κενά!
-        // 🗜️ v10.3.10: COMPRESSION - LZ-String συμπίεση (~90% μείωση μεγέθους)
         async function saveToFirebase() {
             if (!db || !customerDocId) return;
-
+            
             // 🛡️ v10.0.6 PROTECTION: ΠΟΤΕ μην κάνεις save κενά δεδομένα!
+            // Αυτό προστατεύει από το να αντικατασταθούν πραγματικά δεδομένα με ΤΙΠΟΤΑ
             if (!systemData.equipment || systemData.equipment.length === 0) {
                 console.log('⚠️ [saveToFirebase] BLOCKED - equipment is empty! Will not overwrite cloud data.');
                 return;
             }
-
+            
             try {
                 const firebaseData = {
                     businessInfo: systemData.businessInfo,
@@ -2422,26 +2437,9 @@
                     cleaningSettings: systemData.cleaningSettings || {},
                     lastSync: new Date().toISOString()
                 };
-
-                // 🗜️ v10.3.10: ΣΥΜΠΙΕΣΗ με LZ-String
-                const jsonString = JSON.stringify(firebaseData);
-                const originalSize = new Blob([jsonString]).size;
-                const compressed = LZString.compressToUTF16(jsonString);
-                const compressedSize = new Blob([compressed]).size;
-                const reduction = ((1 - compressedSize / originalSize) * 100).toFixed(1);
-
-                console.log(`🗜️ [v10.3.10] Compression: ${(originalSize/1024).toFixed(0)}KB → ${(compressedSize/1024).toFixed(0)}KB (${reduction}% reduction)`);
-
-                // Αποθήκευση συμπιεσμένων δεδομένων με flag
-                await db.collection('store_data').doc(customerDocId).set({
-                    compressed: true,
-                    data: compressed,
-                    lastSync: new Date().toISOString(),
-                    originalSize: originalSize,
-                    compressedSize: compressedSize
-                });
-
-                console.log('☁️ [v10.3.10] Compressed backup saved to Firebase');
+                
+                await db.collection('store_data').doc(customerDocId).set(firebaseData, { merge: true });
+                console.log('☁️ Backup saved to Firebase');
             } catch (e) {
                 console.log('⚠️ Firebase backup error:', e);
             }
@@ -2449,38 +2447,21 @@
         
         // ☁️ NEW: Load data from Firebase for new device sync
         // ✅ v10.3.8: SMART MERGE - Συγχωνεύει cloud + local για αποφυγή απώλειας δεδομένων
-        // 🗜️ v10.3.10: DECOMPRESSION - Αποσυμπίεση με backward compatibility
         async function loadFromFirebaseAlways() {
             if (!db || !customerDocId) {
-                console.log('⚠️ [v10.3.10] Cannot load from Firebase - db or customerDocId missing');
+                console.log('⚠️ [v10.3.8] Cannot load from Firebase - db or customerDocId missing');
                 return false;
             }
 
             try {
-                console.log('☁️ [v10.3.10] SMART MERGE - Loading data from cloud...');
-                console.log('☁️ [v10.3.10] CustomerDocId:', customerDocId);
+                console.log('☁️ [v10.3.8] SMART MERGE - Loading data from cloud...');
+                console.log('☁️ [v10.3.8] CustomerDocId:', customerDocId);
 
                 const doc = await db.collection('store_data').doc(customerDocId).get();
 
                 if (doc.exists) {
-                    let cloudData = doc.data();
-
-                    // 🗜️ v10.3.10: ΑΠΟΣΥΜΠΙΕΣΗ αν τα δεδομένα είναι compressed
-                    if (cloudData.compressed === true && cloudData.data) {
-                        console.log('🗜️ [v10.3.10] Decompressing cloud data...');
-                        try {
-                            const decompressed = LZString.decompressFromUTF16(cloudData.data);
-                            cloudData = JSON.parse(decompressed);
-                            console.log('✅ [v10.3.10] Decompression successful!');
-                        } catch (decompressError) {
-                            console.log('⚠️ [v10.3.10] Decompression failed:', decompressError);
-                            return false;
-                        }
-                    } else {
-                        console.log('📦 [v10.3.10] Cloud data is NOT compressed (old format) - reading directly');
-                    }
-
-                    console.log('☁️ [v10.3.10] Found cloud data - starting SMART MERGE...');
+                    const cloudData = doc.data();
+                    console.log('☁️ [v10.3.8] Found cloud data - starting SMART MERGE...');
 
                     // ✅ v10.3.8: SMART MERGE - Κρατάει τα ΠΕΡΙΣΣΟΤΕΡΑ δεδομένα (αποτρέπει απώλεια!)
                     // Helper function για merge arrays με unique IDs
@@ -2489,11 +2470,11 @@
                         const cloud = cloudArr || [];
 
                         if (local.length === 0 && cloud.length > 0) {
-                            console.log(`☁️ [v10.3.10] ${name}: Local empty, using cloud (${cloud.length} records)`);
+                            console.log(`☁️ [v10.3.8] ${name}: Local empty, using cloud (${cloud.length} records)`);
                             return cloud;
                         }
                         if (cloud.length === 0) {
-                            console.log(`☁️ [v10.3.10] ${name}: Cloud empty, keeping local (${local.length} records)`);
+                            console.log(`☁️ [v10.3.8] ${name}: Cloud empty, keeping local (${local.length} records)`);
                             return local;
                         }
 
@@ -2517,7 +2498,7 @@
                             }
                         });
 
-                        console.log(`☁️ [v10.3.10] ${name}: MERGED local(${local.length}) + cloud(${cloud.length}) = ${merged.length} unique records`);
+                        console.log(`☁️ [v10.3.8] ${name}: MERGED local(${local.length}) + cloud(${cloud.length}) = ${merged.length} unique records`);
                         return merged;
                     }
 
@@ -2525,9 +2506,9 @@
                     if (cloudData.equipment && cloudData.equipment.length > 0) {
                         if (!systemData.equipment || systemData.equipment.length === 0) {
                             systemData.equipment = cloudData.equipment;
-                            console.log('☁️ [v10.3.10] Equipment: Using cloud (local empty):', cloudData.equipment.length, 'items');
+                            console.log('☁️ [v10.3.8] Equipment: Using cloud (local empty):', cloudData.equipment.length, 'items');
                         } else {
-                            console.log('☁️ [v10.3.10] Equipment: Keeping local:', systemData.equipment.length, 'items');
+                            console.log('☁️ [v10.3.8] Equipment: Keeping local:', systemData.equipment.length, 'items');
                         }
                     }
 
@@ -2549,18 +2530,18 @@
                     if (cloudData.cleaningSettings) {
                         if (!systemData.cleaningSettings || !systemData.cleaningSettings.fields) {
                             systemData.cleaningSettings = cloudData.cleaningSettings;
-                            console.log('☁️ [v10.3.10] Cleaning settings: Using cloud');
+                            console.log('☁️ [v10.3.8] Cleaning settings: Using cloud');
                         } else {
-                            console.log('☁️ [v10.3.10] Cleaning settings: Keeping local');
+                            console.log('☁️ [v10.3.8] Cleaning settings: Keeping local');
                         }
                     }
                     // Staff - use cloud if local empty
                     if (cloudData.staff && cloudData.staff.length > 0) {
                         if (!systemData.staff || systemData.staff.length === 0) {
                             systemData.staff = cloudData.staff;
-                            console.log('☁️ [v10.3.10] Staff: Using cloud (local empty):', cloudData.staff.length, 'members');
+                            console.log('☁️ [v10.3.8] Staff: Using cloud (local empty):', cloudData.staff.length, 'members');
                         } else {
-                            console.log('☁️ [v10.3.10] Staff: Keeping local:', systemData.staff.length, 'members');
+                            console.log('☁️ [v10.3.8] Staff: Keeping local:', systemData.staff.length, 'members');
                         }
                     }
 
@@ -2576,25 +2557,25 @@
                         // Keep license values if they exist locally
                         if (localName) systemData.businessInfo.name = localName;
                         if (localPhone) systemData.businessInfo.phone = localPhone;
-                        console.log('☁️ [v10.3.10] Business info: Merged');
+                        console.log('☁️ [v10.3.8] Business info: Merged');
                     }
 
                     // ✅ Mark setup as complete if we have equipment
                     if (systemData.equipment && systemData.equipment.length > 0) {
                         systemData.setupComplete = true;
-                        console.log('☁️ [v10.3.10] Setup marked as complete');
+                        console.log('☁️ [v10.3.8] Setup marked as complete');
                     }
 
                     // Save to localStorage as backup
                     saveData();
-                    console.log('✅ [v10.3.10] SMART MERGE complete - data synced safely!');
+                    console.log('✅ [v10.3.8] SMART MERGE complete - data synced safely!');
                     return true;
                 } else {
-                    console.log('ℹ️ [v10.3.10] No cloud data found for this customer - new setup needed');
+                    console.log('ℹ️ [v10.3.8] No cloud data found for this customer - new setup needed');
                     return false;
                 }
             } catch (e) {
-                console.log('⚠️ [v10.3.10] Firebase load error:', e);
+                console.log('⚠️ [v10.3.8] Firebase load error:', e);
                 return false;
             }
         }
@@ -8458,8 +8439,7 @@ if (temp >= minTemp && temp <= maxTemp) {
             return `${year}-${month}-${day}`;
         }
 
-        // 🗜️ v10.3.10: Τώρα async για να συγχρονίζει στο Firebase!
-        async function cleanupOldRecords() {
+        function cleanupOldRecords() {
             if (!systemData.businessInfo.monthsToKeep) {
                 systemData.businessInfo.monthsToKeep = 6;
             }
@@ -8474,11 +8454,10 @@ if (temp >= minTemp && temp <= maxTemp) {
             const oldClean = systemData.cleaning.filter(c => c.date < cutoffStr);
             const totalOld = oldTemps.length + oldClean.length;
 
-            // 🗜️ v10.3.10: Αν υπάρχουν δεδομένα προς διαγραφή, κάνε BACKUP πρώτα!
-            // Αποθήκευση στο Firebase backups collection + τοπικό HTML/Excel
+            // v10.3.2: Αν υπάρχουν δεδομένα προς διαγραφή, κάνε AUTO-BACKUP πρώτα!
             if (totalOld > 0) {
-                console.log(`📦 [v10.3.10] Auto-backup πριν cleanup: ${totalOld} εγγραφές`);
-                await createCleanupBackup(oldTemps, oldClean, cutoffStr);
+                console.log(`📦 [v10.3.2] Auto-backup πριν cleanup: ${totalOld} εγγραφές`);
+                createCleanupBackup(oldTemps, oldClean, cutoffStr);
             }
 
             const beforeCount = systemData.temperatures.length + systemData.cleaning.length;
@@ -8497,22 +8476,14 @@ if (temp >= minTemp && temp <= maxTemp) {
             const deleted = beforeCount - afterCount;
 
             if (deleted > 0) {
-                console.log(`✅ [v10.3.10] Auto-cleanup: Διαγράφηκαν ${deleted} παλιές καταγραφές (>${monthsToKeep} μήνες)`);
+                console.log(`✅ [v10.3.2] Auto-cleanup: Διαγράφηκαν ${deleted} παλιές καταγραφές (>${monthsToKeep} μήνες)`);
             }
 
             saveData();
-
-            // 🗜️ v10.3.10: ΣΥΓΧΡΟΝΙΣΕ τη διαγραφή στο Firebase!
-            if (deleted > 0) {
-                console.log('☁️ [v10.3.10] Syncing cleanup to Firebase...');
-                await saveToFirebase();
-                console.log('✅ [v10.3.10] Cleanup synced to Firebase - old data will NOT return!');
-            }
         }
 
         // v10.3.2: Δημιουργία backup ΠΡΙΝ τη διαγραφή παλιών δεδομένων
-        // 🗜️ v10.3.10: Τώρα αποθηκεύει ΕΠΙΣΗΣ στο Firebase backups collection!
-        async function createCleanupBackup(oldTemps, oldClean, cutoffStr) {
+        function createCleanupBackup(oldTemps, oldClean, cutoffStr) {
             try {
                 const businessName = systemData.businessInfo?.name || 'H-PRO';
                 const safeName = businessName.replace(/[^a-zA-Z0-9α-ωά-ώΑ-ΩΆ-Ώ\s]/g, '').trim();
@@ -8614,44 +8585,7 @@ if (temp >= minTemp && temp <= maxTemp) {
                     console.warn('⚠️ Excel backup skipped:', excelError.message);
                 }
 
-                // 🗜️ v10.3.10: ΑΠΟΘΗΚΕΥΣΗ ΣΤΟ FIREBASE backups collection!
-                if (db && customerDocId) {
-                    try {
-                        const backupData = {
-                            temperatures: oldTemps,
-                            cleaning: oldClean,
-                            fromDate: fromDate,
-                            toDate: toDate,
-                            businessName: businessName,
-                            recordCount: oldTemps.length + oldClean.length
-                        };
-
-                        // Συμπίεση backup
-                        const jsonString = JSON.stringify(backupData);
-                        const compressed = LZString.compressToUTF16(jsonString);
-
-                        // Δημιουργία unique backup ID (YYYY-MM)
-                        const backupId = `${fromDate.substring(0, 7)}_${toDate.substring(0, 7)}`;
-
-                        await db.collection('backups').doc(customerDocId).collection('archives').doc(backupId).set({
-                            compressed: true,
-                            data: compressed,
-                            fromDate: fromDate,
-                            toDate: toDate,
-                            tempCount: oldTemps.length,
-                            cleanCount: oldClean.length,
-                            createdAt: new Date().toISOString(),
-                            originalSize: new Blob([jsonString]).size,
-                            compressedSize: new Blob([compressed]).size
-                        });
-
-                        console.log(`☁️ [v10.3.10] Backup saved to Firebase: backups/${customerDocId}/archives/${backupId}`);
-                    } catch (fbError) {
-                        console.warn('⚠️ [v10.3.10] Firebase backup failed (local backup OK):', fbError.message);
-                    }
-                }
-
-                showNotification(`📦 Backup δημιουργήθηκε (${oldTemps.length + oldClean.length} εγγραφές) - HTML + Excel + Cloud`);
+                showNotification(`📦 Backup δημιουργήθηκε (${oldTemps.length + oldClean.length} εγγραφές) - HTML + Excel`);
 
             } catch (error) {
                 console.error('❌ Cleanup backup error:', error);
