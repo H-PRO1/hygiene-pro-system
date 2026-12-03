@@ -1,5 +1,6 @@
 <!DOCTYPE html>
-<!-- HYGIENE PRO CUSTOMER APP v10.3.15 -->
+<!-- HYGIENE PRO CUSTOMER APP v10.3.16 -->
+<!-- v10.3.16: ΒΕΛΤΙΩΣΗ - Setup backup κατεβάζει ΚΑΙ Excel + αυτόματο πλάτος στηλών σε όλα τα Excel -->
 <!-- v10.3.15: ΝΕΟ - ΣΥΣΤΗΜΑ 2 ΕΤΩΝ ΕΦΕΤ: Αρχειοθέτηση παλιών καταγραφών στο Firebase backups collection (6 μήνες live + 18 μήνες archive) -->
 <!-- v10.3.14: FIX - Long Polling αντί WebChannel (διορθώνει 404 Firebase errors) -->
 <!-- v10.3.12: COMPRESSION - Συμπίεση + Αποσυμπίεση Firebase (~90% μείωση μεγέθους) -->
@@ -9,7 +10,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hygiene Pro System v10.3.15</title>
+    <title>Hygiene Pro System v10.3.16</title>
     
     <!-- LZ-String Compression Library -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
@@ -24,7 +25,7 @@
     <!-- v10.3.14: AUTO-CACHE-CLEAR - Καθαρίζει cache όταν αλλάζει η έκδοση -->
     <script>
         (function() {
-            const CURRENT_VERSION = '10.3.15';
+            const CURRENT_VERSION = '10.3.16';
             const STORED_VERSION = localStorage.getItem('hygiene_app_version');
 
             if (STORED_VERSION !== CURRENT_VERSION) {
@@ -3858,6 +3859,22 @@
         }
 
         // v10.2.1: Excel backup with auto-fit columns and status column
+        // ✅ v10.3.16: Αυτόματο πλάτος στηλών Excel - μετράει το μεγαλύτερο κείμενο κάθε στήλης
+        // Δουλεύει και με arrays και με objects. Όριο 60 χαρακτήρες (ίδιος κανόνας με CRM v20).
+        function autoFitCols(headers, rows) {
+            return headers.map(function(h, i) {
+                var max = String(h).length;
+                rows.forEach(function(r) {
+                    var v;
+                    if (Array.isArray(r)) { v = r[i]; }
+                    else { var keys = Object.keys(r); v = r[keys[i]]; }
+                    var len = (v === null || v === undefined) ? 0 : String(v).length;
+                    if (len > max) max = len;
+                });
+                return { wch: Math.min(Math.max(max + 2, 10), 60) };
+            });
+        }
+
         function generateAndDownloadBackupExcel(sortedTemps, sortedCleans) {
             try {
                 if (typeof XLSX === 'undefined') {
@@ -3898,14 +3915,8 @@
                     const tempWs = XLSX.utils.aoa_to_sheet(tempHeader);
                     XLSX.utils.sheet_add_aoa(tempWs, tempData, { origin: 'A7' });
 
-                    // Auto-fit column widths
-                    tempWs['!cols'] = [
-                        { wch: 12 },  // Ημερομηνία
-                        { wch: 8 },   // Ώρα
-                        { wch: 35 },  // Εξοπλισμός
-                        { wch: 14 },  // Θερμοκρασία
-                        { wch: 14 }   // Κατάσταση
-                    ];
+                    // ✅ v10.3.16: Αυτόματο πλάτος στηλών
+                    tempWs['!cols'] = autoFitCols(['Ημερομηνία', 'Ώρα', 'Εξοπλισμός', 'Θερμοκρασία', 'Κατάσταση'], tempData);
 
                     XLSX.utils.book_append_sheet(wb, tempWs, 'Θερμοκρασίες');
                 }
@@ -3955,20 +3966,8 @@
                     XLSX.utils.sheet_add_aoa(cleanWs, cleanData, { origin: 'A7' });
 
                     // v10.2.1: Dynamic auto-fit column widths based on content
-                    const maxTasksLength = Math.max(
-                        10, // minimum
-                        ...cleanData.map(row => (row[2] || '').length)
-                    );
-                    const maxResponsibleLength = Math.max(
-                        10,
-                        ...cleanData.map(row => (row[3] || '').length)
-                    );
-                    cleanWs['!cols'] = [
-                        { wch: 12 },  // Ημερομηνία
-                        { wch: 8 },   // Ώρα
-                        { wch: Math.min(maxTasksLength + 2, 150) },  // Εργασίες (max 150)
-                        { wch: Math.min(maxResponsibleLength + 2, 40) }   // Υπεύθυνος (max 40)
-                    ];
+                    // ✅ v10.3.16: Αυτόματο πλάτος στηλών (ενιαίος κανόνας, όριο 60 - όπως CRM v20)
+                    cleanWs['!cols'] = autoFitCols(['Ημερομηνία', 'Ώρα', 'Εργασίες', 'Υπεύθυνος'], cleanData);
 
                     XLSX.utils.book_append_sheet(wb, cleanWs, 'Καθαριότητα');
                 }
@@ -6184,7 +6183,16 @@
                 URL.revokeObjectURL(url);
                 
                 console.log('✅ Setup auto-backup HTML created:', link.download);
-                showAlert('📦 Αρχικό Backup', `Δημιουργήθηκε backup για ${yearsToBackup} ${yearsToBackup === 1 ? 'έτος' : 'έτη'}`, 'success');
+
+                // ✅ v10.3.16: Κατεβάζει ΚΑΙ Excel (ίδια λογική με το 24ωρο auto-backup)
+                try {
+                    generateAndDownloadBackupExcel(sortedTemps, sortedCleans);
+                    console.log('✅ [v10.3.16] Setup auto-backup Excel created');
+                } catch (xlsErr) {
+                    console.error('⚠️ [v10.3.16] Setup Excel backup failed (HTML OK):', xlsErr);
+                }
+
+                showAlert('📦 Αρχικό Backup', `Δημιουργήθηκε backup (HTML + Excel) για ${yearsToBackup} ${yearsToBackup === 1 ? 'έτος' : 'έτη'}`, 'success');
                 
             } catch (error) {
                 console.error('Setup Backup Error:', error);
@@ -9636,14 +9644,8 @@ if (temp >= minTemp && temp <= maxTemp) {
                 ]);
                 XLSX.utils.sheet_add_json(ws, excelData, { skipHeader: true, origin: 'A7' });
 
-                // Set column widths for better readability
-                ws['!cols'] = [
-                    { wch: 15 },  // ΗΜΕΡΟΜΗΝΙΑ
-                    { wch: 10 },  // ΩΡΑ
-                    { wch: 30 },  // ΕΞΟΠΛΙΣΜΟΣ
-                    { wch: 15 },  // ΘΕΡΜΟΚΡΑΣΙΑ
-                    { wch: 12 }   // ΚΑΤΑΣΤΑΣΗ
-                ];
+                // ✅ v10.3.16: Αυτόματο πλάτος στηλών
+                ws['!cols'] = autoFitCols(['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΕΞΟΠΛΙΣΜΟΣ', 'ΘΕΡΜΟΚΡΑΣΙΑ', 'ΚΑΤΑΣΤΑΣΗ'], excelData);
 
                 const wb = XLSX.utils.book_new();
                 XLSX.utils.book_append_sheet(wb, ws, sheetName);
@@ -9706,14 +9708,8 @@ if (temp >= minTemp && temp <= maxTemp) {
                 ]);
                 XLSX.utils.sheet_add_json(ws, excelData, { skipHeader: true, origin: 'A7' });
 
-                // Set column widths for better readability
-                ws['!cols'] = [
-                    { wch: 15 },  // ΗΜΕΡΟΜΗΝΙΑ
-                    { wch: 10 },  // ΩΡΑ
-                    { wch: 40 },  // ΕΡΓΑΣΙΕΣ (μεγαλύτερο γιατί μπορεί να έχει πολλές)
-                    { wch: 25 },  // ΚΑΘΑΡΙΣΤΙΚΟ
-                    { wch: 20 }   // ΥΠΕΥΘΥΝΟΣ
-                ];
+                // ✅ v10.3.16: Αυτόματο πλάτος στηλών
+                ws['!cols'] = autoFitCols(['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΕΡΓΑΣΙΕΣ', 'ΚΑΘΑΡΙΣΤΙΚΟ', 'ΥΠΕΥΘΥΝΟΣ'], excelData);
 
                 const wb = XLSX.utils.book_new();
                 XLSX.utils.book_append_sheet(wb, ws, sheetName);
@@ -11530,7 +11526,7 @@ if (temp >= minTemp && temp <= maxTemp) {
                 ['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΕΞΟΠΛΙΣΜΟΣ', 'ΘΕΡΜΟΚΡΑΣΙΑ', 'ΚΑΤΑΣΤΑΣΗ']
             ]);
             XLSX.utils.sheet_add_json(ws, rows, { skipHeader: true, origin: 'A7' });
-            ws['!cols'] = [{wch:15},{wch:10},{wch:30},{wch:15},{wch:15}];
+            ws['!cols'] = autoFitCols(['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΕΞΟΠΛΙΣΜΟΣ', 'ΘΕΡΜΟΚΡΑΣΙΑ', 'ΚΑΤΑΣΤΑΣΗ'], rows); // v10.3.16 auto-fit
             XLSX.utils.book_append_sheet(wb, ws, 'Θερμοκρασίες');
             added = true;
         }
@@ -11561,7 +11557,7 @@ if (temp >= minTemp && temp <= maxTemp) {
                 ['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΕΡΓΑΣΙΕΣ', 'ΚΑΘΑΡΙΣΤΙΚΟ', 'ΥΠΕΥΘΥΝΟΣ']
             ]);
             XLSX.utils.sheet_add_json(ws, rows, { skipHeader: true, origin: 'A7' });
-            ws['!cols'] = [{wch:15},{wch:10},{wch:40},{wch:25},{wch:20}];
+            ws['!cols'] = autoFitCols(['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΕΡΓΑΣΙΕΣ', 'ΚΑΘΑΡΙΣΤΙΚΟ', 'ΥΠΕΥΘΥΝΟΣ'], rows); // v10.3.16 auto-fit
             XLSX.utils.book_append_sheet(wb, ws, 'Καθαριότητα');
             added = true;
         }
@@ -11578,7 +11574,7 @@ if (temp >= minTemp && temp <= maxTemp) {
                 ['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΤΥΠΟΣ', 'ΠΟΣΟΤΗΤΑ (kg)', 'ΔΙΑΘΕΣΗ', 'ΣΗΜΕΙΩΣΕΙΣ']
             ]);
             XLSX.utils.sheet_add_json(ws, rows, { skipHeader: true, origin: 'A7' });
-            ws['!cols'] = [{wch:15},{wch:10},{wch:30},{wch:15},{wch:20},{wch:30}];
+            ws['!cols'] = autoFitCols(['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΤΥΠΟΣ', 'ΠΟΣΟΤΗΤΑ (kg)', 'ΔΙΑΘΕΣΗ', 'ΣΗΜΕΙΩΣΕΙΣ'], rows); // v10.3.16 auto-fit
             XLSX.utils.book_append_sheet(wb, ws, 'C3');
             added = true;
         }
@@ -11594,7 +11590,7 @@ if (temp >= minTemp && temp <= maxTemp) {
                 ['ΗΜΕΡΟΜΗΝΙΑ', 'ΤΥΠΟΣ', 'ΕΤΑΙΡΕΙΑ']
             ]);
             XLSX.utils.sheet_add_json(ws, rows, { skipHeader: true, origin: 'A7' });
-            ws['!cols'] = [{wch:15},{wch:25},{wch:30}];
+            ws['!cols'] = autoFitCols(['ΗΜΕΡΟΜΗΝΙΑ', 'ΤΥΠΟΣ', 'ΕΤΑΙΡΕΙΑ'], rows); // v10.3.16 auto-fit
             XLSX.utils.book_append_sheet(wb, ws, 'Απεντομώσεις');
             added = true;
         }
