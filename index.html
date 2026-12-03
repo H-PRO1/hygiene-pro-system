@@ -1,5 +1,6 @@
 <!DOCTYPE html>
-<!-- HYGIENE PRO CUSTOMER APP v10.3.17 -->
+<!-- HYGIENE PRO CUSTOMER APP v10.3.18 -->
+<!-- v10.3.18: FIX ΔΙΠΛΩΝ - Η συσκευή κρατάει 13 μήνες (το checkAndRecord κοιτάει 365 μέρες), επιδιόρθωση ξαναγραμμένων μερών από το αρχείο, αρχείο χωρίς διπλά, αρχείο 24 μηνών, HTML backup μόνο σε διαγραφή -->
 <!-- v10.3.17: ΝΕΟ - Τα φίλτρα της οθόνης προβολής (πίνακας/EXCEL/PDF) βλέπουν ΚΑΙ το αρχείο 2 ετών + fix ανανέωσης μετά από ΚΑΤΑΧΩΡΗΣΗ -->
 <!-- v10.3.16: ΒΕΛΤΙΩΣΗ - Setup backup κατεβάζει ΚΑΙ Excel + αυτόματο πλάτος στηλών σε όλα τα Excel -->
 <!-- v10.3.15: ΝΕΟ - ΣΥΣΤΗΜΑ 2 ΕΤΩΝ ΕΦΕΤ: Αρχειοθέτηση παλιών καταγραφών στο Firebase backups collection (6 μήνες live + 18 μήνες archive) -->
@@ -11,7 +12,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hygiene Pro System v10.3.17</title>
+    <title>Hygiene Pro System v10.3.18</title>
     
     <!-- LZ-String Compression Library -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
@@ -26,7 +27,7 @@
     <!-- v10.3.14: AUTO-CACHE-CLEAR - Καθαρίζει cache όταν αλλάζει η έκδοση -->
     <script>
         (function() {
-            const CURRENT_VERSION = '10.3.17';
+            const CURRENT_VERSION = '10.3.18';
             const STORED_VERSION = localStorage.getItem('hygiene_app_version');
 
             if (STORED_VERSION !== CURRENT_VERSION) {
@@ -2569,8 +2570,28 @@
                 // 🗜️ v10.3.14: ΣΥΜΠΙΕΣΗ με LZ-String
                 const jsonString = JSON.stringify(firebaseData);
                 const originalSize = new Blob([jsonString]).size;
-                const compressed = LZString.compressToUTF16(jsonString);
-                const compressedSize = new Blob([compressed]).size;
+                let compressed = LZString.compressToUTF16(jsonString);
+                let compressedSize = new Blob([compressed]).size;
+
+                // ✅ v10.3.18: Μεγάλος πελάτης (> 800KB) → ανεβαίνουν όλοι οι πρόσφατοι μήνες,
+                // και από τους παλιούς ΜΟΝΟ όσοι ΔΕΝ είναι σίγουρα στο αρχείο 📦 (τίποτα δεν μένει χωρίς αντίγραφο)
+                if (compressedSize > STORE_DATA_SAFE_BYTES) {
+                    const keepMonths = (systemData.businessInfo && systemData.businessInfo.monthsToKeep) || 6;
+                    const cut = new Date(); cut.setMonth(cut.getMonth() - keepMonths);
+                    const cutStr = formatDate(cut);
+                    const archivedSet = new Set(getArchivedMonths());
+                    const keepRec = r => !r.date || r.date >= cutStr || !archivedSet.has(r.date.substring(0, 7));
+                    const trimmed = Object.assign({}, firebaseData, {
+                        temperatures: (firebaseData.temperatures || []).filter(keepRec),
+                        cleaning: (firebaseData.cleaning || []).filter(keepRec),
+                        c3Records: (firebaseData.c3Records || []).filter(keepRec),
+                        pestControl: (firebaseData.pestControl || []).filter(keepRec)
+                    });
+                    compressed = LZString.compressToUTF16(JSON.stringify(trimmed));
+                    const before = compressedSize;
+                    compressedSize = new Blob([compressed]).size;
+                    console.log(`🗜️ [v10.3.18] Μεγάλος πελάτης: ${(before/1024).toFixed(0)}KB → ${(compressedSize/1024).toFixed(0)}KB (οι αρχειοθετημένοι μήνες μένουν στο 📦)`);
+                }
                 const reduction = ((1 - compressedSize / originalSize) * 100).toFixed(1);
 
                 console.log(`🗜️ [v10.3.14] Compression: ${(originalSize/1024).toFixed(0)}KB → ${(compressedSize/1024).toFixed(0)}KB (${reduction}% reduction)`);
@@ -2777,9 +2798,72 @@
 
         // ============================================================
         // 📦 v10.3.15: ΣΥΣΤΗΜΑ 2 ΕΤΩΝ (ΑΠΑΙΤΗΣΗ ΕΦΕΤ)
-        // 6 μήνες live (store_data) + 18 μήνες archive (backups) = 24 μήνες
+        // v10.3.18: Συσκευή = 13 μήνες | Αρχείο (backups) = ό,τι > 6 μηνών, κρατιέται 24 μήνες από σήμερα
         // ============================================================
-        const BACKUP_MONTHS_TO_KEEP = 18; // μήνες στο backups collection (σύνολο 24 με τους 6 live)
+        // ✅ v10.3.18 FIX: Το αρχείο κρατάει 24 μήνες ΑΠΟ ΣΗΜΕΡΑ (πριν: 18 → κάλυψη μόνο 18 μηνών)
+        const BACKUP_MONTHS_TO_KEEP = 24;
+        // ✅ v10.3.18 FIX: Η συσκευή κρατάει 13 μήνες. Το checkAndRecord (ιερό - δεν αλλάζει) συμπληρώνει
+        // κενά έως 365 μέρες πίσω. Αν σβήναμε στους 6 μήνες, ξαναέγραφε τις μέρες 6-12 μηνών → ΔΙΠΛΑ (03/12/2026).
+        const LOCAL_MONTHS_TO_KEEP = 13;
+        // Όριο ασφαλείας για το store_data (όριο Firebase 1MB): πάνω από αυτό ανεβαίνουν μόνο οι πρόσφατοι μήνες
+        const STORE_DATA_SAFE_BYTES = 800 * 1024;
+
+        // ✅ v10.3.18: «Ταυτότητα» εγγραφής για εντοπισμό διπλών
+        //  θερμοκρασία = ίδια μέρα + ώρα + ψυγείο | καθαριότητα = ίδια μέρα + ώρα | C3/απεντόμωση = μόνο id
+        function recordDedupKey(type, r) {
+            if (!r) return null;
+            if (type === 'temperatures') {
+                const eq = (r.equipmentId !== undefined && r.equipmentId !== null) ? r.equipmentId : (r.equipmentName || '');
+                return (r.date || '') + '|' + (r.time || '') + '|' + eq;
+            }
+            if (type === 'cleaning') return (r.date || '') + '|' + (r.time || '');
+            return null;
+        }
+
+        // ✅ v10.3.18: Ενώνει λίστες κρατώντας την ΠΡΩΤΗ εμφάνιση.
+        // Θερμοκρασίες/καθαριότητα: διπλό = ίδια «ταυτότητα» (μέρα+ώρα+ψυγείο). Ο αριθμός id ΔΕΝ μετράει,
+        // γιατί σπάνια δύο διαφορετικές εγγραφές παίρνουν ίδιο id (id = ρολόι + τυχαίο) - δεν πρέπει να χαθεί καμία.
+        // C3/απεντόμωση: διπλό = ίδιο id.
+        function mergeKeepFirst(type, ...lists) {
+            const seen = new Set();
+            const out = [];
+            lists.forEach(list => (list || []).forEach(r => {
+                if (!r) return;
+                let k = recordDedupKey(type, r);
+                if (k === null) k = (r.id !== undefined && r.id !== null) ? 'id:' + String(r.id) : null;
+                if (k !== null) {
+                    if (seen.has(k)) return;
+                    seen.add(k);
+                }
+                out.push(r);
+            }));
+            return out;
+        }
+
+        // ✅ v10.3.18: Από ποια μέρα κρατάει η συσκευή: 1η του μήνα, 13 μήνες πίσω.
+        // (ολόκληροι μήνες → η συσκευή «ξεφορτώνεται» ΜΙΑ φορά τον μήνα → ένα τοπικό HTML backup τον μήνα, όχι κάθε μέρα)
+        // Πάντα > 365 μέρες, άρα το checkAndRecord δεν βρίσκει ποτέ κενά.
+        function getLocalKeepFromStr() {
+            const archiveMonths = (systemData.businessInfo && systemData.businessInfo.monthsToKeep) || 6;
+            const deleteMonths = Math.max(LOCAL_MONTHS_TO_KEEP, archiveMonths);
+            const d = new Date();
+            d.setDate(1);
+            d.setMonth(d.getMonth() - deleteMonths);
+            return formatDate(d);
+        }
+
+        // ✅ v10.3.18: Σημείωση ποιοι μήνες έχουν σίγουρα αποθηκευτεί στο αρχείο (για το έξυπνο ανέβασμα)
+        function markMonthArchived(ym) {
+            try {
+                const k = 'hpro_archivedMonths_' + customerDocId;
+                const list = JSON.parse(localStorage.getItem(k) || '[]');
+                if (!list.includes(ym)) { list.push(ym); localStorage.setItem(k, JSON.stringify(list)); }
+            } catch (e) { /* μη κρίσιμο */ }
+        }
+        function getArchivedMonths() {
+            try { return JSON.parse(localStorage.getItem('hpro_archivedMonths_' + customerDocId) || '[]'); }
+            catch (e) { return []; }
+        }
 
         // Επιστρέφει 'YYYY-MM' από 'YYYY-MM-DD'
         function getYearMonth(dateStr) {
@@ -2793,39 +2877,41 @@
             const backupDocId = customerDocId + '_' + yearMonth;
             const docRef = db.collection('backups').doc(backupDocId);
 
-            // Helper: merge arrays με unique IDs (ίδια λογική με mergeRecords v10.3.8)
-            function mergeById(existingArr, newArr) {
-                const idSet = new Set();
-                const merged = [];
-                (existingArr || []).forEach(r => { if (r.id && !idSet.has(r.id)) { idSet.add(r.id); merged.push(r); } });
-                (newArr || []).forEach(r => { if (r.id && !idSet.has(r.id)) { idSet.add(r.id); merged.push(r); } });
-                return merged;
-            }
-
             // 1. Διάβασε υπάρχον backup (αν υπάρχει) για MERGE
-            let finalData = monthData;
+            let old = { temperatures: [], cleaning: [], c3Records: [], pestControl: [] };
+            let existed = false;
             try {
                 const existing = await docRef.get();
                 if (existing.exists) {
                     const exData = existing.data();
-                    if (exData.compressed === true && exData.data) {
-                        const decompressed = LZString.decompressFromUTF16(exData.data);
-                        if (decompressed) {
-                            const old = JSON.parse(decompressed);
-                            finalData = {
-                                temperatures: mergeById(old.temperatures, monthData.temperatures),
-                                cleaning: mergeById(old.cleaning, monthData.cleaning),
-                                c3Records: mergeById(old.c3Records, monthData.c3Records),
-                                pestControl: mergeById(old.pestControl, monthData.pestControl)
-                            };
-                            console.log('📦 [v10.3.15] Backup ' + yearMonth + ': MERGE με υπάρχον archive');
-                        }
-                    }
+                    const decompressed = (exData.compressed === true && exData.data) ? LZString.decompressFromUTF16(exData.data) : null;
+                    // ✅ v10.3.18: Αν το υπάρχον αρχείο δεν διαβάζεται, ΔΕΝ το αντικαθιστούμε (πριν: γράφαμε από πάνω)
+                    if (!decompressed) throw new Error('Το υπάρχον αρχείο ' + yearMonth + ' δεν διαβάζεται - δεν αντικαθίσταται');
+                    old = JSON.parse(decompressed) || old;
+                    existed = true;
                 }
             } catch (readErr) {
                 // Αν αποτύχει το διάβασμα, ΔΕΝ γράφουμε (για να μην χάσουμε υπάρχον archive με overwrite)
-                console.log('⚠️ [v10.3.15] Backup ' + yearMonth + ': αποτυχία ανάγνωσης υπάρχοντος - ΑΚΥΡΩΣΗ archive:', readErr.message);
+                console.log('⚠️ [v10.3.18] Backup ' + yearMonth + ': αποτυχία ανάγνωσης υπάρχοντος - ΑΚΥΡΩΣΗ archive:', readErr.message);
                 throw readErr;
+            }
+
+            // ✅ v10.3.18: Το ΥΠΑΡΧΟΝ αρχείο κερδίζει - ποτέ δεύτερη εγγραφή για ίδια μέρα/ώρα/ψυγείο
+            const finalData = {
+                temperatures: mergeKeepFirst('temperatures', old.temperatures, monthData.temperatures),
+                cleaning: mergeKeepFirst('cleaning', old.cleaning, monthData.cleaning),
+                c3Records: mergeKeepFirst('c3Records', old.c3Records, monthData.c3Records),
+                pestControl: mergeKeepFirst('pestControl', old.pestControl, monthData.pestControl)
+            };
+
+            // ✅ v10.3.18: Αν δεν άλλαξε τίποτα, δεν ξαναγράφουμε (λιγότερες εγγραφές στη Firebase)
+            const sameCount = (a, b) => (a || []).length === (b || []).length;
+            if (existed &&
+                sameCount(finalData.temperatures, old.temperatures) && sameCount(finalData.cleaning, old.cleaning) &&
+                sameCount(finalData.c3Records, old.c3Records) && sameCount(finalData.pestControl, old.pestControl)) {
+                markMonthArchived(yearMonth);
+                console.log('📦 [v10.3.18] Backup ' + yearMonth + ': ήδη πλήρες - χωρίς αλλαγή');
+                return;
             }
 
             // 2. Συμπίεση με LZString (ίδια μέθοδος με store_data)
@@ -2847,7 +2933,8 @@
                 originalSize: originalSize,
                 compressedSize: compressedSize
             });
-            console.log('📦 [v10.3.15] Backup ' + yearMonth + ' αποθηκεύτηκε: ' + recordCount + ' εγγραφές (' + (compressedSize/1024).toFixed(0) + 'KB)');
+            markMonthArchived(yearMonth);
+            console.log('📦 [v10.3.18] Backup ' + yearMonth + ' αποθηκεύτηκε: ' + recordCount + ' εγγραφές (' + (compressedSize/1024).toFixed(0) + 'KB)');
         }
 
         // Ομαδοποιεί τα παλιά records ανά μήνα και τα αρχειοθετεί ΟΛΑ.
@@ -2891,7 +2978,7 @@
             return true;
         }
 
-        // Διαγράφει backups παλαιότερα από 18 μήνες (το σύνολο μένει 24 μήνες = 2 χρόνια ΕΦΕΤ).
+        // ✅ v10.3.18: Διαγράφει backups παλαιότερα από 24 μήνες από σήμερα (2 χρόνια ΕΦΕΤ).
         // ΜΟΝΟ τα δικά μας backups (query με customerDocId). Ποτέ δεν πετάει exception.
         async function cleanupOldBackups() {
             if (!db || !customerDocId) return;
@@ -2915,6 +3002,79 @@
             } catch (e) {
                 console.log('⚠️ [v10.3.15] cleanupOldBackups error (μη κρίσιμο):', e.message);
             }
+        }
+
+        // ✅ v10.3.18: Ευθυγράμμιση ΣΥΣΚΕΥΗΣ με το ΑΡΧΕΙΟ για τους μήνες που υπάρχουν και στα δύο (6-13 μηνών).
+        //  - Εγγραφή της συσκευής για μέρα/ώρα/ψυγείο που υπάρχει ήδη στο αρχείο με άλλο id
+        //    (ξαναγραμμένη από το «συμπλήρωμα κενών») → φεύγει, μένει η ΑΡΧΙΚΗ του αρχείου.
+        //  - Εγγραφή του αρχείου που λείπει από τη συσκευή (π.χ. νέα συσκευή) → επαναφέρεται.
+        //  Μόνο ΑΝΑΓΝΩΣΗ από Firebase - δεν γράφει τίποτα στο αρχείο.
+        async function syncArchiveWindowToLocal() {
+            if (!db || !customerDocId || typeof LZString === 'undefined') return { skipped: true };
+
+            const archiveMonths = (systemData.businessInfo && systemData.businessInfo.monthsToKeep) || 6;
+            const deleteMonths = Math.max(LOCAL_MONTHS_TO_KEEP, archiveMonths);
+            const fromStr = getLocalKeepFromStr();   // ίδιο όριο με το σβήσιμο της συσκευής
+            const from = new Date(fromStr + 'T12:00:00');
+            const to = new Date(); to.setMonth(to.getMonth() - archiveMonths);
+            const endYM = formatDate(to).substring(0, 7);
+
+            const months = [];
+            let y = from.getFullYear(), m = from.getMonth() + 1;
+            for (let g = 0; g < 30; g++) {
+                const ym = y + '-' + String(m).padStart(2, '0');
+                if (ym > endYM) break;
+                months.push(ym);
+                m++; if (m > 12) { m = 1; y++; }
+            }
+
+            const types = ['temperatures', 'cleaning', 'c3Records', 'pestControl'];
+            const archived = { temperatures: [], cleaning: [], c3Records: [], pestControl: [] };
+            const docs = await Promise.all(months.map(async ym => {
+                const doc = await db.collection('backups').doc(customerDocId + '_' + ym).get();
+                if (!doc.exists) return null;
+                const d = doc.data();
+                const txt = (d.compressed === true && d.data) ? LZString.decompressFromUTF16(d.data) : null;
+                return txt ? JSON.parse(txt) : null;
+            }));
+            docs.forEach(d => { if (d) types.forEach(t => (d[t] || []).forEach(r => archived[t].push(r))); });
+
+            let removed = 0, added = 0;
+            types.forEach(type => {
+                const arch = mergeKeepFirst(type, archived[type]).filter(r => !r.date || r.date >= fromStr);
+                if (arch.length === 0) return;
+
+                if (type === 'temperatures' || type === 'cleaning') {
+                    // Σύγκριση με «ταυτότητα» (μέρα+ώρα+ψυγείο): το αρχείο κερδίζει
+                    const archByKey = new Map();
+                    arch.forEach(r => archByKey.set(recordDedupKey(type, r), r));
+                    const kept = (systemData[type] || []).filter(r => {
+                        const a = archByKey.get(recordDedupKey(type, r));
+                        if (a && String(a.id) !== String(r.id)) { removed++; return false; }
+                        return true;
+                    });
+                    const keptKeys = new Set(kept.map(r => recordDedupKey(type, r)));
+                    arch.forEach(r => {
+                        const k = recordDedupKey(type, r);
+                        if (!keptKeys.has(k)) { kept.push(r); keptKeys.add(k); added++; }
+                    });
+                    systemData[type] = kept;
+                } else {
+                    // C3 / απεντόμωση: μόνο επαναφορά όσων λείπουν (με id) - ποτέ αφαίρεση
+                    const kept = systemData[type] || [];
+                    const ids = new Set(kept.map(r => String(r.id)));
+                    arch.forEach(r => {
+                        if (r.id !== undefined && r.id !== null && !ids.has(String(r.id))) { kept.push(r); ids.add(String(r.id)); added++; }
+                    });
+                    systemData[type] = kept;
+                }
+            });
+
+            if (removed > 0 || added > 0) {
+                console.log('📦 [v10.3.18] Ευθυγράμμιση με αρχείο: αφαιρέθηκαν ' + removed + ' ξαναγραμμένες, επανήλθαν ' + added);
+                saveData();
+            }
+            return { removed: removed, added: added, months: months.length };
         }
 
         // Φέρνει τη λίστα των αρχειοθετημένων μηνών του πελάτη (για το "📦 ΑΡΧΕΙΟ 2 ΕΤΩΝ")
@@ -4422,6 +4582,18 @@
                 
                 // ☁️ NEW: Sync data from cloud if this is a new device
                 await loadFromFirebaseIfNeeded();
+
+                // ✅ v10.3.18: Ευθυγράμμιση με το αρχείο 📦 ΠΡΙΝ ξεκινήσει το «συμπλήρωμα κενών» (checkAndRecord)
+                // (πετάει ξαναγραμμένες μέρες / επαναφέρει μήνες σε νέα συσκευή). Μέγιστη αναμονή 8''.
+                try {
+                    const syncResult = await Promise.race([
+                        syncArchiveWindowToLocal(),
+                        new Promise(resolve => setTimeout(() => resolve({ timeout: true }), 8000))
+                    ]);
+                    console.log('📦 [v10.3.18] Ευθυγράμμιση εκκίνησης:', JSON.stringify(syncResult));
+                } catch (e) {
+                    console.log('⚠️ [v10.3.18] Ευθυγράμμιση εκκίνησης απέτυχε (μη κρίσιμο):', e.message);
+                }
                 
                 // Check if customer still exists in CRM
                 // v10.3.14: Χρήση checkLicenseInCRMByPhone αντί για το αργό checkLicenseInCRM
@@ -8799,17 +8971,23 @@ if (temp >= minTemp && temp <= maxTemp) {
                 systemData.businessInfo.monthsToKeep = 6;
             }
 
-            const monthsToKeep = systemData.businessInfo.monthsToKeep;
-            const cutoffDate = new Date();
-            cutoffDate.setMonth(cutoffDate.getMonth() - monthsToKeep);
-            const cutoffStr = formatDate(cutoffDate);
+            // ✅ v10.3.18: ΔΥΟ όρια
+            //  - archiveMonths (6): ό,τι είναι παλαιότερο αντιγράφεται στο αρχείο 📦
+            //  - deleteMonths (13): ΜΟΝΟ ό,τι είναι παλαιότερο από 13 μήνες σβήνεται από τη συσκευή
+            //    (το checkAndRecord κοιτάει 365 μέρες πίσω - αν σβήναμε στους 6 μήνες, ξαναέγραφε τις μέρες → διπλά)
+            const archiveMonths = systemData.businessInfo.monthsToKeep;
+            const deleteMonths = Math.max(LOCAL_MONTHS_TO_KEEP, archiveMonths);
 
-            // v10.3.2: Βρες τα δεδομένα που θα διαγραφούν
-            const oldTemps = systemData.temperatures.filter(t => t.date < cutoffStr);
-            const oldClean = systemData.cleaning.filter(c => c.date < cutoffStr);
-            // v10.3.15: τώρα αρχειοθετούνται ΚΑΙ τα c3Records + pestControl (απαίτηση ΕΦΕΤ 2 ετών)
-            const oldC3 = (systemData.c3Records || []).filter(r => r.date && r.date < cutoffStr);
-            const oldPest = (systemData.pestControl || []).filter(p => p.date && p.date < cutoffStr);
+            const archiveCutoff = new Date();
+            archiveCutoff.setMonth(archiveCutoff.getMonth() - archiveMonths);
+            const archiveCutoffStr = formatDate(archiveCutoff);
+
+            const deleteCutoffStr = getLocalKeepFromStr();   // 1η του μήνα, 13 μήνες πίσω
+
+            const oldTemps = (systemData.temperatures || []).filter(t => t.date && t.date < archiveCutoffStr);
+            const oldClean = (systemData.cleaning || []).filter(c => c.date && c.date < archiveCutoffStr);
+            const oldC3 = (systemData.c3Records || []).filter(r => r.date && r.date < archiveCutoffStr);
+            const oldPest = (systemData.pestControl || []).filter(p => p.date && p.date < archiveCutoffStr);
             const totalOld = oldTemps.length + oldClean.length + oldC3.length + oldPest.length;
 
             if (totalOld === 0) {
@@ -8817,46 +8995,49 @@ if (temp >= minTemp && temp <= maxTemp) {
                 return;
             }
 
-            // v10.3.2: Τοπικό HTML backup πρώτα (υπάρχουσα λειτουργία - ΔΕΝ αλλάζει)
-            if (oldTemps.length + oldClean.length > 0) {
-                console.log(`📦 [v10.3.2] Auto-backup πριν cleanup: ${oldTemps.length + oldClean.length} εγγραφές`);
-                createCleanupBackup(oldTemps, oldClean, cutoffStr);
-            }
-
-            // 📦 v10.3.15: Αρχειοθέτηση στο Firebase ΠΡΙΝ τη διαγραφή.
-            // ΚΑΝΟΝΑΣ: Η διαγραφή γίνεται ΜΟΝΟ αν το archive πετύχει. Αλλιώς τα δεδομένα
-            // ΜΕΝΟΥΝ και η διαδικασία ξαναδοκιμάζεται στο επόμενο ημερήσιο cleanup.
-            archiveThenCleanup(oldTemps, oldClean, oldC3, oldPest, cutoffStr, monthsToKeep);
+            // 📦 Αρχειοθέτηση πρώτα - σβήσιμο από τη συσκευή ΜΟΝΟ αν πετύχει
+            archiveThenCleanup(oldTemps, oldClean, oldC3, oldPest, deleteCutoffStr, deleteMonths);
         }
 
-        // 📦 v10.3.15: Async βοηθητική - archive πρώτα, διαγραφή μετά (ΜΟΝΟ σε επιτυχία)
-        async function archiveThenCleanup(oldTemps, oldClean, oldC3, oldPest, cutoffStr, monthsToKeep) {
+        // ✅ v10.3.18: Αρχειοθέτηση (> 6 μηνών) → ευθυγράμμιση με αρχείο → σβήσιμο ΜΟΝΟ των > 13 μηνών
+        async function archiveThenCleanup(oldTemps, oldClean, oldC3, oldPest, deleteCutoffStr, deleteMonths) {
             const ok = await archiveOldRecordsBeforeCleanup(oldTemps, oldClean, oldC3, oldPest);
             if (!ok) {
-                console.log('⚠️ [v10.3.15] Archive απέτυχε - τα παλιά δεδομένα ΔΕΝ διαγράφονται (ξαναπροσπάθεια αύριο)');
+                console.log('⚠️ [v10.3.18] Archive απέτυχε - ΤΙΠΟΤΑ δεν σβήνεται (ξαναπροσπάθεια αύριο)');
                 saveData();
                 return;
             }
 
-            const beforeCount = systemData.temperatures.length + systemData.cleaning.length +
-                                (systemData.c3Records || []).length + (systemData.pestControl || []).length;
-
-            systemData.temperatures = systemData.temperatures.filter(t => t.date >= cutoffStr);
-            systemData.cleaning = systemData.cleaning.filter(c => c.date >= cutoffStr);
-            systemData.c3Records = (systemData.c3Records || []).filter(r => !r.date || r.date >= cutoffStr);
-            systemData.pestControl = (systemData.pestControl || []).filter(p => !p.date || p.date >= cutoffStr);
-
-            const afterCount = systemData.temperatures.length + systemData.cleaning.length +
-                               (systemData.c3Records || []).length + (systemData.pestControl || []).length;
-            const deleted = beforeCount - afterCount;
-
-            if (deleted > 0) {
-                console.log(`✅ [v10.3.15] Auto-cleanup: ${deleted} παλιές καταγραφές (>${monthsToKeep} μήνες) αρχειοθετήθηκαν στο Firebase και διαγράφηκαν τοπικά`);
+            // Ευθυγράμμιση συσκευής με το αρχείο (πετάει τυχόν ξαναγραμμένες μέρες, κρατάει τις αρχικές)
+            try {
+                await syncArchiveWindowToLocal();
+            } catch (e) {
+                console.log('⚠️ [v10.3.18] Ευθυγράμμιση με αρχείο απέτυχε (μη κρίσιμο):', e.message);
             }
 
-            saveData(); // → ενημερώνει και το store_data στο Firebase (χωρίς τα παλιά)
+            // Σβήνουμε από τη συσκευή ΜΟΝΟ ό,τι είναι παλαιότερο από deleteMonths (είναι ήδη στο αρχείο)
+            const delTemps = (systemData.temperatures || []).filter(t => t.date && t.date < deleteCutoffStr);
+            const delClean = (systemData.cleaning || []).filter(c => c.date && c.date < deleteCutoffStr);
+            const delC3 = (systemData.c3Records || []).filter(r => r.date && r.date < deleteCutoffStr);
+            const delPest = (systemData.pestControl || []).filter(p => p.date && p.date < deleteCutoffStr);
+            const totalDel = delTemps.length + delClean.length + delC3.length + delPest.length;
 
-            // Καθάρισμα archives >18 μηνών (ώστε το σύνολο να μένει 24 μήνες)
+            if (totalDel > 0) {
+                // Τοπικό HTML backup ΜΟΝΟ για ό,τι σβήνεται από τη συσκευή (όχι κάθε μέρα)
+                if (delTemps.length + delClean.length > 0) {
+                    console.log(`📦 [v10.3.18] HTML backup πριν το σβήσιμο: ${delTemps.length + delClean.length} εγγραφές`);
+                    createCleanupBackup(delTemps, delClean, deleteCutoffStr);
+                }
+                systemData.temperatures = (systemData.temperatures || []).filter(t => !t.date || t.date >= deleteCutoffStr);
+                systemData.cleaning = (systemData.cleaning || []).filter(c => !c.date || c.date >= deleteCutoffStr);
+                systemData.c3Records = (systemData.c3Records || []).filter(r => !r.date || r.date >= deleteCutoffStr);
+                systemData.pestControl = (systemData.pestControl || []).filter(p => !p.date || p.date >= deleteCutoffStr);
+                console.log(`✅ [v10.3.18] ${totalDel} εγγραφές > ${deleteMonths} μηνών σβήστηκαν από τη συσκευή (υπάρχουν στο αρχείο 📦)`);
+            }
+
+            saveData();
+
+            // Καθάρισμα αρχείου > 24 μηνών
             cleanupOldBackups();
         }
 
@@ -9417,23 +9598,14 @@ if (temp >= minTemp && temp <= maxTemp) {
         }
 
         // Live δεδομένα + ό,τι έχει φορτωθεί από το αρχείο, χωρίς διπλές εγγραφές
+        // ✅ v10.3.18: Διπλό = ίδιο id Ή ίδια μέρα/ώρα/ψυγείο. Το αρχείο κερδίζει (είναι η αρχική εγγραφή).
         function getDataViewSource(type) {
             const live = (type === 'temperatures' ? systemData.temperatures : systemData.cleaning) || [];
             const ymKeys = Object.keys(dataViewArchiveCache);
-            if (ymKeys.length === 0 || dataViewArchiveOwner !== customerDocId) return live.slice();
-
-            const seen = new Set();
-            const merged = [];
-            live.forEach(r => { const k = r.id !== undefined ? String(r.id) : null; if (k) seen.add(k); merged.push(r); });
-            ymKeys.forEach(ym => {
-                (dataViewArchiveCache[ym][type] || []).forEach(r => {
-                    const k = r.id !== undefined ? String(r.id) : null;
-                    if (k && seen.has(k)) return;
-                    if (k) seen.add(k);
-                    merged.push(r);
-                });
-            });
-            return merged;
+            if (ymKeys.length === 0 || dataViewArchiveOwner !== customerDocId) return mergeKeepFirst(type, live);
+            const archive = [];
+            ymKeys.sort().forEach(ym => (dataViewArchiveCache[ym][type] || []).forEach(r => archive.push(r)));
+            return mergeKeepFirst(type, archive, live);
         }
 
         // Μήνυμα αν το αρχείο δεν μπόρεσε να φορτωθεί
@@ -11644,6 +11816,9 @@ if (temp >= minTemp && temp <= maxTemp) {
                 if (decompressed) monthData = JSON.parse(decompressed);
             }
             if (!monthData) { alert('❌ Σφάλμα αποσυμπίεσης δεδομένων'); return; }
+            // ✅ v10.3.18: ποτέ διπλές γραμμές (ίδια μέρα/ώρα/ψυγείο)
+            monthData.temperatures = mergeKeepFirst('temperatures', monthData.temperatures);
+            monthData.cleaning = mergeKeepFirst('cleaning', monthData.cleaning);
 
             const businessName = (systemData.businessInfo && systemData.businessInfo.name) || 'H-PRO';
             buildArchiveExcel(monthData, businessName, formatArchiveMonth(yearMonth), yearMonth);
