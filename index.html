@@ -1,5 +1,6 @@
 <!DOCTYPE html>
-<!-- HYGIENE PRO CUSTOMER APP v10.3.14 -->
+<!-- HYGIENE PRO CUSTOMER APP v10.3.15 -->
+<!-- v10.3.15: ΝΕΟ - ΣΥΣΤΗΜΑ 2 ΕΤΩΝ ΕΦΕΤ: Αρχειοθέτηση παλιών καταγραφών στο Firebase backups collection (6 μήνες live + 18 μήνες archive) -->
 <!-- v10.3.14: FIX - Long Polling αντί WebChannel (διορθώνει 404 Firebase errors) -->
 <!-- v10.3.12: COMPRESSION - Συμπίεση + Αποσυμπίεση Firebase (~90% μείωση μεγέθους) -->
 <!-- v10.3.8: FIX - MERGE cloud data instead of REPLACE to prevent data loss -->
@@ -8,7 +9,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hygiene Pro System v10.3.14</title>
+    <title>Hygiene Pro System v10.3.15</title>
     
     <!-- LZ-String Compression Library -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
@@ -23,7 +24,7 @@
     <!-- v10.3.14: AUTO-CACHE-CLEAR - Καθαρίζει cache όταν αλλάζει η έκδοση -->
     <script>
         (function() {
-            const CURRENT_VERSION = '10.3.14';
+            const CURRENT_VERSION = '10.3.15';
             const STORED_VERSION = localStorage.getItem('hygiene_app_version');
 
             if (STORED_VERSION !== CURRENT_VERSION) {
@@ -1824,6 +1825,10 @@
                         <button style="background: rgba(255,255,255,0.2); border: 2px solid white; color: white; padding: 10px 20px; font-weight: bold; cursor: pointer; border-radius: 5px;" onclick="showLastBackupInfo()">
                             🕐 Last Backup
                         </button>
+                        <!-- v10.3.15: Αρχείο 2 ετών (ΕΦΕΤ) -->
+                        <button style="grid-column: 1 / -1; background: rgba(255,255,255,0.25); border: 2px solid white; color: white; padding: 12px 20px; font-weight: bold; cursor: pointer; border-radius: 5px;" onclick="showArchiveModal()">
+                            📦 ΑΡΧΕΙΟ 2 ΕΤΩΝ (ΕΦΕΤ)
+                        </button>
                     </div>
                     <p style="margin-top: 10px; font-size: 0.85rem; opacity: 0.9;">
                         🤖 Auto-backup: Every 24 hours (HTML format with Greek support)
@@ -2767,6 +2772,162 @@
         async function loadFromFirebaseIfNeeded() {
             return await loadFromFirebaseAlways();
         }
+
+        // ============================================================
+        // 📦 v10.3.15: ΣΥΣΤΗΜΑ 2 ΕΤΩΝ (ΑΠΑΙΤΗΣΗ ΕΦΕΤ)
+        // 6 μήνες live (store_data) + 18 μήνες archive (backups) = 24 μήνες
+        // ============================================================
+        const BACKUP_MONTHS_TO_KEEP = 18; // μήνες στο backups collection (σύνολο 24 με τους 6 live)
+
+        // Επιστρέφει 'YYYY-MM' από 'YYYY-MM-DD'
+        function getYearMonth(dateStr) {
+            return (dateStr || '').substring(0, 7);
+        }
+
+        // Αρχειοθετεί τα records ΕΝΟΣ μήνα στο Firebase backups collection.
+        // IDEMPOTENT: αν υπάρχει ήδη document για τον μήνα, κάνει MERGE με βάση τα unique IDs
+        // (ποτέ REPLACE - κανόνας v10.3.8). Έτσι αν τρέξει 2 φορές, ΔΕΝ χάνονται/διπλασιάζονται δεδομένα.
+        async function archiveMonthToFirebase(yearMonth, monthData) {
+            const backupDocId = customerDocId + '_' + yearMonth;
+            const docRef = db.collection('backups').doc(backupDocId);
+
+            // Helper: merge arrays με unique IDs (ίδια λογική με mergeRecords v10.3.8)
+            function mergeById(existingArr, newArr) {
+                const idSet = new Set();
+                const merged = [];
+                (existingArr || []).forEach(r => { if (r.id && !idSet.has(r.id)) { idSet.add(r.id); merged.push(r); } });
+                (newArr || []).forEach(r => { if (r.id && !idSet.has(r.id)) { idSet.add(r.id); merged.push(r); } });
+                return merged;
+            }
+
+            // 1. Διάβασε υπάρχον backup (αν υπάρχει) για MERGE
+            let finalData = monthData;
+            try {
+                const existing = await docRef.get();
+                if (existing.exists) {
+                    const exData = existing.data();
+                    if (exData.compressed === true && exData.data) {
+                        const decompressed = LZString.decompressFromUTF16(exData.data);
+                        if (decompressed) {
+                            const old = JSON.parse(decompressed);
+                            finalData = {
+                                temperatures: mergeById(old.temperatures, monthData.temperatures),
+                                cleaning: mergeById(old.cleaning, monthData.cleaning),
+                                c3Records: mergeById(old.c3Records, monthData.c3Records),
+                                pestControl: mergeById(old.pestControl, monthData.pestControl)
+                            };
+                            console.log('📦 [v10.3.15] Backup ' + yearMonth + ': MERGE με υπάρχον archive');
+                        }
+                    }
+                }
+            } catch (readErr) {
+                // Αν αποτύχει το διάβασμα, ΔΕΝ γράφουμε (για να μην χάσουμε υπάρχον archive με overwrite)
+                console.log('⚠️ [v10.3.15] Backup ' + yearMonth + ': αποτυχία ανάγνωσης υπάρχοντος - ΑΚΥΡΩΣΗ archive:', readErr.message);
+                throw readErr;
+            }
+
+            // 2. Συμπίεση με LZString (ίδια μέθοδος με store_data)
+            const jsonString = JSON.stringify(finalData);
+            const originalSize = new Blob([jsonString]).size;
+            const compressed = LZString.compressToUTF16(jsonString);
+            const compressedSize = new Blob([compressed]).size;
+            const recordCount = (finalData.temperatures || []).length + (finalData.cleaning || []).length +
+                                (finalData.c3Records || []).length + (finalData.pestControl || []).length;
+
+            // 3. Αποθήκευση
+            await docRef.set({
+                customerDocId: customerDocId,
+                yearMonth: yearMonth,
+                compressed: true,
+                data: compressed,
+                archivedAt: new Date().toISOString(),
+                recordCount: recordCount,
+                originalSize: originalSize,
+                compressedSize: compressedSize
+            });
+            console.log('📦 [v10.3.15] Backup ' + yearMonth + ' αποθηκεύτηκε: ' + recordCount + ' εγγραφές (' + (compressedSize/1024).toFixed(0) + 'KB)');
+        }
+
+        // Ομαδοποιεί τα παλιά records ανά μήνα και τα αρχειοθετεί ΟΛΑ.
+        // Επιστρέφει true ΜΟΝΟ αν ΟΛΟΙ οι μήνες αποθηκεύτηκαν επιτυχώς.
+        async function archiveOldRecordsBeforeCleanup(oldTemps, oldClean, oldC3, oldPest) {
+            if (!db || !customerDocId) {
+                console.log('⚠️ [v10.3.15] Archive ΑΔΥΝΑΤΟ - δεν υπάρχει Firebase σύνδεση');
+                return false;
+            }
+
+            // Ομαδοποίηση ανά μήνα (YYYY-MM)
+            const months = {};
+            function addToMonth(record, type) {
+                const ym = getYearMonth(record.date);
+                if (!ym || ym.length !== 7) return;
+                if (!months[ym]) months[ym] = { temperatures: [], cleaning: [], c3Records: [], pestControl: [] };
+                months[ym][type].push(record);
+            }
+            oldTemps.forEach(r => addToMonth(r, 'temperatures'));
+            oldClean.forEach(r => addToMonth(r, 'cleaning'));
+            oldC3.forEach(r => addToMonth(r, 'c3Records'));
+            oldPest.forEach(r => addToMonth(r, 'pestControl'));
+
+            const monthKeys = Object.keys(months).sort();
+            if (monthKeys.length === 0) return true;
+
+            console.log('📦 [v10.3.15] Αρχειοθέτηση ' + monthKeys.length + ' μηνών: ' + monthKeys.join(', '));
+
+            // Σειριακή αποθήκευση - αν ΕΝΑΣ μήνας αποτύχει, επιστρέφουμε false (ΔΕΝ διαγράφουμε τίποτα)
+            for (const ym of monthKeys) {
+                try {
+                    await firebaseRetry(
+                        () => archiveMonthToFirebase(ym, months[ym]),
+                        'Archive ' + ym
+                    );
+                } catch (e) {
+                    console.log('❌ [v10.3.15] Αποτυχία archive για ' + ym + ' - η διαγραφή ΑΚΥΡΩΝΕΤΑΙ (ξαναπροσπάθεια αύριο):', e.message);
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // Διαγράφει backups παλαιότερα από 18 μήνες (το σύνολο μένει 24 μήνες = 2 χρόνια ΕΦΕΤ).
+        // ΜΟΝΟ τα δικά μας backups (query με customerDocId). Ποτέ δεν πετάει exception.
+        async function cleanupOldBackups() {
+            if (!db || !customerDocId) return;
+            try {
+                const cutoff = new Date();
+                cutoff.setMonth(cutoff.getMonth() - BACKUP_MONTHS_TO_KEEP);
+                const cutoffYM = getYearMonth(formatDate(cutoff));
+
+                const snapshot = await db.collection('backups').where('customerDocId', '==', customerDocId).get();
+                const toDelete = [];
+                snapshot.forEach(doc => {
+                    const d = doc.data();
+                    if (d.yearMonth && d.yearMonth < cutoffYM) toDelete.push(doc.ref);
+                });
+                for (const ref of toDelete) {
+                    await ref.delete();
+                }
+                if (toDelete.length > 0) {
+                    console.log('🗑️ [v10.3.15] Διαγράφηκαν ' + toDelete.length + ' backups παλαιότερα από ' + cutoffYM);
+                }
+            } catch (e) {
+                console.log('⚠️ [v10.3.15] cleanupOldBackups error (μη κρίσιμο):', e.message);
+            }
+        }
+
+        // Φέρνει τη λίστα των αρχειοθετημένων μηνών του πελάτη (για το "📦 ΑΡΧΕΙΟ 2 ΕΤΩΝ")
+        async function getMyBackups() {
+            if (!db || !customerDocId) return [];
+            const snapshot = await db.collection('backups').where('customerDocId', '==', customerDocId).get();
+            const list = [];
+            snapshot.forEach(doc => {
+                const d = doc.data();
+                list.push({ yearMonth: d.yearMonth, recordCount: d.recordCount || 0, archivedAt: d.archivedAt || '' });
+            });
+            list.sort((a, b) => (b.yearMonth || '').localeCompare(a.yearMonth || ''));
+            return list;
+        }
+        // ============================================================
 
         // Initialize Firebase on load
         initFirebase();
@@ -8637,34 +8798,57 @@ if (temp >= minTemp && temp <= maxTemp) {
             // v10.3.2: Βρες τα δεδομένα που θα διαγραφούν
             const oldTemps = systemData.temperatures.filter(t => t.date < cutoffStr);
             const oldClean = systemData.cleaning.filter(c => c.date < cutoffStr);
-            const totalOld = oldTemps.length + oldClean.length;
+            // v10.3.15: τώρα αρχειοθετούνται ΚΑΙ τα c3Records + pestControl (απαίτηση ΕΦΕΤ 2 ετών)
+            const oldC3 = (systemData.c3Records || []).filter(r => r.date && r.date < cutoffStr);
+            const oldPest = (systemData.pestControl || []).filter(p => p.date && p.date < cutoffStr);
+            const totalOld = oldTemps.length + oldClean.length + oldC3.length + oldPest.length;
 
-            // v10.3.2: Αν υπάρχουν δεδομένα προς διαγραφή, κάνε AUTO-BACKUP πρώτα!
-            if (totalOld > 0) {
-                console.log(`📦 [v10.3.2] Auto-backup πριν cleanup: ${totalOld} εγγραφές`);
+            if (totalOld === 0) {
+                saveData();
+                return;
+            }
+
+            // v10.3.2: Τοπικό HTML backup πρώτα (υπάρχουσα λειτουργία - ΔΕΝ αλλάζει)
+            if (oldTemps.length + oldClean.length > 0) {
+                console.log(`📦 [v10.3.2] Auto-backup πριν cleanup: ${oldTemps.length + oldClean.length} εγγραφές`);
                 createCleanupBackup(oldTemps, oldClean, cutoffStr);
             }
 
-            const beforeCount = systemData.temperatures.length + systemData.cleaning.length;
+            // 📦 v10.3.15: Αρχειοθέτηση στο Firebase ΠΡΙΝ τη διαγραφή.
+            // ΚΑΝΟΝΑΣ: Η διαγραφή γίνεται ΜΟΝΟ αν το archive πετύχει. Αλλιώς τα δεδομένα
+            // ΜΕΝΟΥΝ και η διαδικασία ξαναδοκιμάζεται στο επόμενο ημερήσιο cleanup.
+            archiveThenCleanup(oldTemps, oldClean, oldC3, oldPest, cutoffStr, monthsToKeep);
+        }
 
-            systemData.temperatures = systemData.temperatures.filter(t => {
-                const dateStr = t.date;
-                return dateStr >= cutoffStr;
-            });
+        // 📦 v10.3.15: Async βοηθητική - archive πρώτα, διαγραφή μετά (ΜΟΝΟ σε επιτυχία)
+        async function archiveThenCleanup(oldTemps, oldClean, oldC3, oldPest, cutoffStr, monthsToKeep) {
+            const ok = await archiveOldRecordsBeforeCleanup(oldTemps, oldClean, oldC3, oldPest);
+            if (!ok) {
+                console.log('⚠️ [v10.3.15] Archive απέτυχε - τα παλιά δεδομένα ΔΕΝ διαγράφονται (ξαναπροσπάθεια αύριο)');
+                saveData();
+                return;
+            }
 
-            systemData.cleaning = systemData.cleaning.filter(c => {
-                const dateStr = c.date;
-                return dateStr >= cutoffStr;
-            });
+            const beforeCount = systemData.temperatures.length + systemData.cleaning.length +
+                                (systemData.c3Records || []).length + (systemData.pestControl || []).length;
 
-            const afterCount = systemData.temperatures.length + systemData.cleaning.length;
+            systemData.temperatures = systemData.temperatures.filter(t => t.date >= cutoffStr);
+            systemData.cleaning = systemData.cleaning.filter(c => c.date >= cutoffStr);
+            systemData.c3Records = (systemData.c3Records || []).filter(r => !r.date || r.date >= cutoffStr);
+            systemData.pestControl = (systemData.pestControl || []).filter(p => !p.date || p.date >= cutoffStr);
+
+            const afterCount = systemData.temperatures.length + systemData.cleaning.length +
+                               (systemData.c3Records || []).length + (systemData.pestControl || []).length;
             const deleted = beforeCount - afterCount;
 
             if (deleted > 0) {
-                console.log(`✅ [v10.3.2] Auto-cleanup: Διαγράφηκαν ${deleted} παλιές καταγραφές (>${monthsToKeep} μήνες)`);
+                console.log(`✅ [v10.3.15] Auto-cleanup: ${deleted} παλιές καταγραφές (>${monthsToKeep} μήνες) αρχειοθετήθηκαν στο Firebase και διαγράφηκαν τοπικά`);
             }
 
-            saveData();
+            saveData(); // → ενημερώνει και το store_data στο Firebase (χωρίς τα παλιά)
+
+            // Καθάρισμα archives >18 μηνών (ώστε το σύνολο να μένει 24 μήνες)
+            cleanupOldBackups();
         }
 
         // v10.3.2: Δημιουργία backup ΠΡΙΝ τη διαγραφή παλιών δεδομένων
@@ -11210,6 +11394,222 @@ if (temp >= minTemp && temp <= maxTemp) {
             </div>
         </div>
     </div>
+
+
+    <!-- 📦 v10.3.15: Modal Αρχείου 2 Ετών (ΕΦΕΤ) -->
+    <div id="archiveModal" style="display: none; position: fixed; z-index: 10000; left: 0; top: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.55); overflow-y: auto;">
+        <div style="background: white; margin: 40px auto; padding: 0; border-radius: 15px; max-width: 650px; width: 92%; box-shadow: 0 10px 40px rgba(0,0,0,0.35); overflow: hidden;">
+            <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 20px 25px; color: white;">
+                <h3 style="margin: 0;">📦 Αρχείο Καταγραφών 2 Ετών</h3>
+                <p style="margin: 5px 0 0 0; font-size: 13px; opacity: 0.9;">Αρχειοθετημένοι μήνες (παλαιότεροι των 6 μηνών) - Απαίτηση ΕΦΕΤ</p>
+            </div>
+            <div style="padding: 20px 25px;">
+                <div id="archiveModalLoading" style="text-align: center; padding: 30px; color: #666;">⏳ Φόρτωση αρχείου από Firebase...</div>
+                <div id="archiveModalContent" style="display: none;"></div>
+            </div>
+            <div style="padding: 15px 25px; border-top: 1px solid #eee; text-align: right;">
+                <button onclick="closeArchiveModal()" style="background: #6b7280; color: white; border: none; padding: 12px 25px; border-radius: 8px; cursor: pointer; font-weight: bold;">❌ Κλείσιμο</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    // ============================================================
+    // 📦 v10.3.15: ΠΡΟΒΟΛΗ & ΛΗΨΗ ΑΡΧΕΙΟΥ 2 ΕΤΩΝ (πλευρά πελάτη)
+    // ============================================================
+    async function showArchiveModal() {
+        document.getElementById('archiveModal').style.display = 'block';
+        document.getElementById('archiveModalLoading').style.display = 'block';
+        document.getElementById('archiveModalContent').style.display = 'none';
+
+        if (!db || !customerDocId) {
+            document.getElementById('archiveModalLoading').style.display = 'none';
+            document.getElementById('archiveModalContent').style.display = 'block';
+            document.getElementById('archiveModalContent').innerHTML =
+                '<p style="color: #ef4444; text-align: center;">⚠️ Δεν υπάρχει σύνδεση με Firebase. Δοκιμάστε ξανά όταν είστε online.</p>';
+            return;
+        }
+
+        try {
+            const backups = await getMyBackups();
+            document.getElementById('archiveModalLoading').style.display = 'none';
+            document.getElementById('archiveModalContent').style.display = 'block';
+
+            if (backups.length === 0) {
+                document.getElementById('archiveModalContent').innerHTML =
+                    '<p style="color: #666; text-align: center; padding: 20px;">📭 Δεν υπάρχουν ακόμα αρχειοθετημένοι μήνες.<br><br>' +
+                    'Το αρχείο γεμίζει αυτόματα: κάθε καταγραφή που περνάει τους 6 μήνες μεταφέρεται εδώ και μένει διαθέσιμη για 2 χρόνια.</p>';
+                return;
+            }
+
+            let html = '<table style="width: 100%; border-collapse: collapse; font-size: 14px;">';
+            html += '<thead><tr style="background: #667eea; color: white;">';
+            html += '<th style="padding: 10px; text-align: left;">Μήνας</th>';
+            html += '<th style="padding: 10px; text-align: center;">Εγγραφές</th>';
+            html += '<th style="padding: 10px; text-align: center;">Λήψη</th></tr></thead><tbody>';
+            backups.forEach(b => {
+                html += '<tr style="border-bottom: 1px solid #eee;">';
+                html += '<td style="padding: 10px; font-weight: bold;">' + formatArchiveMonth(b.yearMonth) + '</td>';
+                html += '<td style="padding: 10px; text-align: center;">' + b.recordCount + '</td>';
+                html += '<td style="padding: 10px; text-align: center;"><button onclick="downloadArchiveMonthExcel(\'' + b.yearMonth + '\')" style="background: #10b981; color: white; border: none; padding: 8px 15px; border-radius: 6px; cursor: pointer; font-weight: bold;">📥 Excel</button></td>';
+                html += '</tr>';
+            });
+            html += '</tbody></table>';
+            document.getElementById('archiveModalContent').innerHTML = html;
+        } catch (e) {
+            document.getElementById('archiveModalLoading').style.display = 'none';
+            document.getElementById('archiveModalContent').style.display = 'block';
+            document.getElementById('archiveModalContent').innerHTML =
+                '<p style="color: #ef4444; text-align: center;">❌ Σφάλμα φόρτωσης: ' + e.message + '</p>';
+        }
+    }
+
+    function closeArchiveModal() {
+        document.getElementById('archiveModal').style.display = 'none';
+    }
+
+    // 'YYYY-MM' → 'Μήνας YYYY' στα ελληνικά
+    function formatArchiveMonth(ym) {
+        const monthNames = ['Ιανουάριος','Φεβρουάριος','Μάρτιος','Απρίλιος','Μάιος','Ιούνιος','Ιούλιος','Αύγουστος','Σεπτέμβριος','Οκτώβριος','Νοέμβριος','Δεκέμβριος'];
+        if (!ym || ym.length !== 7) return ym || '-';
+        const m = parseInt(ym.substring(5, 7), 10);
+        return (monthNames[m - 1] || ym) + ' ' + ym.substring(0, 4);
+    }
+
+    // Κατεβάζει ΕΝΑΝ αρχειοθετημένο μήνα σε Excel (πλευρά πελάτη)
+    async function downloadArchiveMonthExcel(yearMonth) {
+        if (typeof XLSX === 'undefined') {
+            alert('❌ Η βιβλιοθήκη Excel δεν φορτώθηκε. Κάντε refresh (Ctrl+Shift+R).');
+            return;
+        }
+        try {
+            const doc = await db.collection('backups').doc(customerDocId + '_' + yearMonth).get();
+            if (!doc.exists) { alert('⚠️ Δεν βρέθηκε το αρχείο του μήνα ' + yearMonth); return; }
+            const d = doc.data();
+            let monthData = null;
+            if (d.compressed === true && d.data) {
+                const decompressed = LZString.decompressFromUTF16(d.data);
+                if (decompressed) monthData = JSON.parse(decompressed);
+            }
+            if (!monthData) { alert('❌ Σφάλμα αποσυμπίεσης δεδομένων'); return; }
+
+            const businessName = (systemData.businessInfo && systemData.businessInfo.name) || 'H-PRO';
+            buildArchiveExcel(monthData, businessName, formatArchiveMonth(yearMonth), yearMonth);
+        } catch (e) {
+            alert('❌ Σφάλμα: ' + e.message);
+        }
+    }
+
+    // Φτιάχνει το Excel με φύλλα: Θερμοκρασίες, Καθαριότητα, C3, Απεντομώσεις
+    function buildArchiveExcel(data, businessName, periodLabel, fileTag) {
+        const wb = XLSX.utils.book_new();
+        let added = false;
+
+        function fmtD(dateStr) {
+            if (!dateStr) return '-';
+            const p = dateStr.split('-');
+            return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : dateStr;
+        }
+
+        const temps = (data.temperatures || []).slice().sort((a,b) => ((a.date||'')+(a.time||'')).localeCompare((b.date||'')+(b.time||'')));
+        if (temps.length > 0) {
+            const rows = temps.map(t => {
+                const temp = parseFloat(t.temperature);
+                const minT = parseFloat(t.minTemp) || -22;
+                const maxT = parseFloat(t.maxTemp) || 4;
+                return {
+                    'ΗΜΕΡΟΜΗΝΙΑ': fmtD(t.date), 'ΩΡΑ': t.time || '-',
+                    'ΕΞΟΠΛΙΣΜΟΣ': t.fridgeName || t.equipmentName || t.equipment || '-',
+                    'ΘΕΡΜΟΚΡΑΣΙΑ': t.temperature + '°C',
+                    'ΚΑΤΑΣΤΑΣΗ': (temp >= minT && temp <= maxT) ? 'ΟΚ' : 'ΕΚΤΟΣ ΟΡΙΩΝ'
+                };
+            });
+            const ws = XLSX.utils.aoa_to_sheet([
+                ['HYGIENE PRO - Αρχείο Θερμοκρασιών'], ['Επιχείρηση: ' + businessName],
+                ['Περίοδος: ' + periodLabel], ['Συνολικές Εγγραφές: ' + rows.length], [],
+                ['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΕΞΟΠΛΙΣΜΟΣ', 'ΘΕΡΜΟΚΡΑΣΙΑ', 'ΚΑΤΑΣΤΑΣΗ']
+            ]);
+            XLSX.utils.sheet_add_json(ws, rows, { skipHeader: true, origin: 'A7' });
+            ws['!cols'] = [{wch:15},{wch:10},{wch:30},{wch:15},{wch:15}];
+            XLSX.utils.book_append_sheet(wb, ws, 'Θερμοκρασίες');
+            added = true;
+        }
+
+        const cleans = (data.cleaning || []).slice().sort((a,b) => ((a.date||'')+(a.time||'')).localeCompare((b.date||'')+(b.time||'')));
+        if (cleans.length > 0) {
+            const rows = cleans.map(c => {
+                const tasks = []; const products = []; let responsible = c.responsible || '-';
+                Object.keys(c).forEach(key => {
+                    if (key.indexOf('field_') === 0 && key.indexOf('_product') === -1 && key.indexOf('_method') === -1 && key.indexOf('_frequency') === -1 && key.indexOf('_responsible') === -1) {
+                        if (c[key] === '✓' || c[key] === true || c[key] === 'true') {
+                            tasks.push(key.replace('field_', '').split('_').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' '));
+                            if (c[key + '_product']) products.push(c[key + '_product']);
+                            if (c[key + '_responsible'] && responsible === '-') responsible = c[key + '_responsible'];
+                        }
+                    }
+                });
+                return {
+                    'ΗΜΕΡΟΜΗΝΙΑ': fmtD(c.date), 'ΩΡΑ': c.time || '-',
+                    'ΕΡΓΑΣΙΕΣ': tasks.length > 0 ? tasks.join(', ') : 'Καθαρισμός',
+                    'ΚΑΘΑΡΙΣΤΙΚΟ': products.length > 0 ? Array.from(new Set(products)).join(', ') : '-',
+                    'ΥΠΕΥΘΥΝΟΣ': responsible
+                };
+            });
+            const ws = XLSX.utils.aoa_to_sheet([
+                ['HYGIENE PRO - Αρχείο Καθαριότητας'], ['Επιχείρηση: ' + businessName],
+                ['Περίοδος: ' + periodLabel], ['Συνολικές Εγγραφές: ' + rows.length], [],
+                ['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΕΡΓΑΣΙΕΣ', 'ΚΑΘΑΡΙΣΤΙΚΟ', 'ΥΠΕΥΘΥΝΟΣ']
+            ]);
+            XLSX.utils.sheet_add_json(ws, rows, { skipHeader: true, origin: 'A7' });
+            ws['!cols'] = [{wch:15},{wch:10},{wch:40},{wch:25},{wch:20}];
+            XLSX.utils.book_append_sheet(wb, ws, 'Καθαριότητα');
+            added = true;
+        }
+
+        const c3 = (data.c3Records || []).slice().sort((a,b) => ((a.date||'')+(a.time||'')).localeCompare((b.date||'')+(b.time||'')));
+        if (c3.length > 0) {
+            const rows = c3.map(r => ({
+                'ΗΜΕΡΟΜΗΝΙΑ': fmtD(r.date), 'ΩΡΑ': r.time || '-', 'ΤΥΠΟΣ': r.type || '-',
+                'ΠΟΣΟΤΗΤΑ (kg)': r.quantity != null ? r.quantity : '-', 'ΔΙΑΘΕΣΗ': r.disposal || '-', 'ΣΗΜΕΙΩΣΕΙΣ': r.notes || ''
+            }));
+            const ws = XLSX.utils.aoa_to_sheet([
+                ['HYGIENE PRO - Υποπροϊόντα C3'], ['Επιχείρηση: ' + businessName],
+                ['Περίοδος: ' + periodLabel], ['Συνολικές Εγγραφές: ' + rows.length], [],
+                ['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΤΥΠΟΣ', 'ΠΟΣΟΤΗΤΑ (kg)', 'ΔΙΑΘΕΣΗ', 'ΣΗΜΕΙΩΣΕΙΣ']
+            ]);
+            XLSX.utils.sheet_add_json(ws, rows, { skipHeader: true, origin: 'A7' });
+            ws['!cols'] = [{wch:15},{wch:10},{wch:30},{wch:15},{wch:20},{wch:30}];
+            XLSX.utils.book_append_sheet(wb, ws, 'C3');
+            added = true;
+        }
+
+        const pests = (data.pestControl || []).slice().sort((a,b) => (a.date||'').localeCompare(b.date||''));
+        if (pests.length > 0) {
+            const rows = pests.map(p => ({
+                'ΗΜΕΡΟΜΗΝΙΑ': fmtD(p.date), 'ΤΥΠΟΣ': p.type || '-', 'ΕΤΑΙΡΕΙΑ': p.company || '-'
+            }));
+            const ws = XLSX.utils.aoa_to_sheet([
+                ['HYGIENE PRO - Απεντομώσεις/Μυοκτονίες'], ['Επιχείρηση: ' + businessName],
+                ['Περίοδος: ' + periodLabel], ['Συνολικές Εγγραφές: ' + rows.length], [],
+                ['ΗΜΕΡΟΜΗΝΙΑ', 'ΤΥΠΟΣ', 'ΕΤΑΙΡΕΙΑ']
+            ]);
+            XLSX.utils.sheet_add_json(ws, rows, { skipHeader: true, origin: 'A7' });
+            ws['!cols'] = [{wch:15},{wch:25},{wch:30}];
+            XLSX.utils.book_append_sheet(wb, ws, 'Απεντομώσεις');
+            added = true;
+        }
+
+        if (!added) { alert('⚠️ Δεν υπάρχουν εγγραφές για λήψη!'); return; }
+
+        const safeName = businessName.replace(/[^a-zA-Zα-ωΑ-Ωά-ώΆ-Ώ0-9]/g, '_');
+        XLSX.writeFile(wb, safeName + '_ΑΡΧΕΙΟ_' + fileTag + '.xlsx');
+    }
+
+    // Κλείσιμο modal με κλικ έξω
+    document.getElementById('archiveModal').addEventListener('click', function(e) {
+        if (e.target === this) closeArchiveModal();
+    });
+    </script>
 
     <!-- FOOTER -->
     <footer id="mainFooter" style="
