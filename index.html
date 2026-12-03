@@ -1,5 +1,6 @@
 <!DOCTYPE html>
-<!-- HYGIENE PRO CUSTOMER APP v10.3.16 -->
+<!-- HYGIENE PRO CUSTOMER APP v10.3.17 -->
+<!-- v10.3.17: ΝΕΟ - Τα φίλτρα της οθόνης προβολής (πίνακας/EXCEL/PDF) βλέπουν ΚΑΙ το αρχείο 2 ετών + fix ανανέωσης μετά από ΚΑΤΑΧΩΡΗΣΗ -->
 <!-- v10.3.16: ΒΕΛΤΙΩΣΗ - Setup backup κατεβάζει ΚΑΙ Excel + αυτόματο πλάτος στηλών σε όλα τα Excel -->
 <!-- v10.3.15: ΝΕΟ - ΣΥΣΤΗΜΑ 2 ΕΤΩΝ ΕΦΕΤ: Αρχειοθέτηση παλιών καταγραφών στο Firebase backups collection (6 μήνες live + 18 μήνες archive) -->
 <!-- v10.3.14: FIX - Long Polling αντί WebChannel (διορθώνει 404 Firebase errors) -->
@@ -10,7 +11,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hygiene Pro System v10.3.16</title>
+    <title>Hygiene Pro System v10.3.17</title>
     
     <!-- LZ-String Compression Library -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
@@ -25,7 +26,7 @@
     <!-- v10.3.14: AUTO-CACHE-CLEAR - Καθαρίζει cache όταν αλλάζει η έκδοση -->
     <script>
         (function() {
-            const CURRENT_VERSION = '10.3.16';
+            const CURRENT_VERSION = '10.3.17';
             const STORED_VERSION = localStorage.getItem('hygiene_app_version');
 
             if (STORED_VERSION !== CURRENT_VERSION) {
@@ -9325,6 +9326,131 @@ if (temp >= minTemp && temp <= maxTemp) {
             }
         }
 
+        // ============================================================
+        // 📦 v10.3.17: Η οθόνη προβολής «βλέπει» ΚΑΙ το αρχείο 2 ετών
+        // Αν το «Από» πάει πιο πίσω από τα live δεδομένα, φέρνει τους
+        // αντίστοιχους μήνες από το Firebase backups και τους ενώνει (χωρίς διπλά).
+        // ΜΟΝΟ ανάγνωση - δεν αλλάζει/σβήνει ΤΙΠΟΤΑ σε localStorage ή Firebase.
+        // ============================================================
+        let dataViewArchiveCache = {};   // { 'YYYY-MM': { temperatures: [], cleaning: [] } }
+        let dataViewArchiveOwner = null; // για ποιον πελάτη είναι το cache
+
+        // Ποιοι μήνες του διαστήματος μπορεί να είναι στο αρχείο (έως 24 μήνες πίσω)
+        function getDataViewArchiveMonths(dateFrom, dateTo) {
+            const monthsToKeep = (systemData.businessInfo && systemData.businessInfo.monthsToKeep) || 6;
+            const liveStart = new Date();
+            liveStart.setMonth(liveStart.getMonth() - monthsToKeep);
+            const lastArchiveYM = formatDate(liveStart).substring(0, 7);   // ο μήνας-όριο (μπορεί να είναι μισός στο αρχείο)
+            const oldest = new Date();
+            oldest.setMonth(oldest.getMonth() - 24);
+            const oldestYM = formatDate(oldest).substring(0, 7);
+
+            let startYM = (dateFrom || '').substring(0, 7);
+            let endYM = (dateTo || '').substring(0, 7);
+            if (startYM.length !== 7 || endYM.length !== 7) return [];
+            if (startYM < oldestYM) startYM = oldestYM;
+            if (endYM > lastArchiveYM) endYM = lastArchiveYM;
+
+            const months = [];
+            let y = parseInt(startYM.substring(0, 4), 10);
+            let m = parseInt(startYM.substring(5, 7), 10);
+            let guard = 0;
+            while (guard++ < 30) {
+                const ym = y + '-' + String(m).padStart(2, '0');
+                if (ym > endYM) break;
+                months.push(ym);
+                m++; if (m > 12) { m = 1; y++; }
+            }
+            return months;
+        }
+
+        // Φέρνει (μία φορά) τους μήνες του αρχείου που χρειάζονται. Επιστρέφει:
+        // 'none' = δεν χρειάζεται αρχείο, 'ok' = φορτώθηκε, 'offline' = χωρίς σύνδεση, 'error' = κάποιος μήνας απέτυχε
+        async function ensureDataViewArchive(dateFrom, dateTo) {
+            const months = getDataViewArchiveMonths(dateFrom, dateTo);
+            if (months.length === 0) return 'none';
+            if (!db || !customerDocId || typeof LZString === 'undefined') return 'offline';
+
+            if (dataViewArchiveOwner !== customerDocId) {
+                dataViewArchiveCache = {};
+                dataViewArchiveOwner = customerDocId;
+            }
+
+            const missing = months.filter(ym => !dataViewArchiveCache[ym]);
+            if (missing.length === 0) return 'ok';
+
+            const info = document.getElementById('dataViewInfo');
+            if (info) info.textContent = '⏳ Φόρτωση αρχείου 2 ετών (' + missing.length + ' μήνες)...';
+
+            let failed = false;
+            await Promise.all(missing.map(async ym => {
+                try {
+                    const doc = await db.collection('backups').doc(customerDocId + '_' + ym).get();
+                    let monthData = { temperatures: [], cleaning: [] };
+                    if (doc.exists) {
+                        const d = doc.data();
+                        if (d.compressed === true && d.data) {
+                            const txt = LZString.decompressFromUTF16(d.data);
+                            if (txt) {
+                                const parsed = JSON.parse(txt);
+                                monthData = {
+                                    temperatures: parsed.temperatures || [],
+                                    cleaning: parsed.cleaning || []
+                                };
+                            }
+                        }
+                    }
+                    dataViewArchiveCache[ym] = monthData; // και ο «άδειος» μήνας μπαίνει, για να μην ξαναζητηθεί
+                } catch (e) {
+                    console.log('⚠️ [v10.3.17] Αποτυχία φόρτωσης αρχείου ' + ym + ':', e.message);
+                    failed = true;
+                }
+            }));
+            return failed ? 'error' : 'ok';
+        }
+
+        // Ποιοι μήνες του αρχείου λείπουν ακόμα από τη μνήμη (γρήγορος έλεγχος, χωρίς internet)
+        function getDataViewArchiveMissing(dateFrom, dateTo) {
+            const months = getDataViewArchiveMonths(dateFrom, dateTo);
+            if (dataViewArchiveOwner !== customerDocId) return months;
+            return months.filter(ym => !dataViewArchiveCache[ym]);
+        }
+
+        // Live δεδομένα + ό,τι έχει φορτωθεί από το αρχείο, χωρίς διπλές εγγραφές
+        function getDataViewSource(type) {
+            const live = (type === 'temperatures' ? systemData.temperatures : systemData.cleaning) || [];
+            const ymKeys = Object.keys(dataViewArchiveCache);
+            if (ymKeys.length === 0 || dataViewArchiveOwner !== customerDocId) return live.slice();
+
+            const seen = new Set();
+            const merged = [];
+            live.forEach(r => { const k = r.id !== undefined ? String(r.id) : null; if (k) seen.add(k); merged.push(r); });
+            ymKeys.forEach(ym => {
+                (dataViewArchiveCache[ym][type] || []).forEach(r => {
+                    const k = r.id !== undefined ? String(r.id) : null;
+                    if (k && seen.has(k)) return;
+                    if (k) seen.add(k);
+                    merged.push(r);
+                });
+            });
+            return merged;
+        }
+
+        // Μήνυμα αν το αρχείο δεν μπόρεσε να φορτωθεί
+        function notifyDataViewArchiveStatus(status) {
+            if (status === 'offline') {
+                showNotification('⚠️ Το αρχείο 2 ετών θέλει internet - εμφανίζονται μόνο τα τοπικά δεδομένα');
+            } else if (status === 'error') {
+                showNotification('⚠️ Κάποιοι μήνες του αρχείου δεν φορτώθηκαν - δοκιμάστε ξανά');
+            }
+        }
+
+        // ✅ v10.3.17 FIX: Η «+ ΚΑΤΑΧΩΡΗΣΗ» καλούσε loadDataView() που δεν υπήρχε → ο πίνακας δεν ανανεωνόταν
+        function loadDataView() {
+            updateDataViewTable();
+        }
+        // ============================================================
+
         function initDataView() {
             // Set default dates (last 6 months)
             const today = new Date();
@@ -9393,11 +9519,8 @@ if (temp >= minTemp && temp <= maxTemp) {
 
             let data = [];
 
-            if (currentDataView === 'temperatures') {
-                data = systemData.temperatures || [];
-            } else {
-                data = systemData.cleaning || [];
-            }
+            // ✅ v10.3.17: live + αρχείο 2 ετών (αν έχει φορτωθεί για το διάστημα)
+            data = getDataViewSource(currentDataView === 'temperatures' ? 'temperatures' : 'cleaning');
 
             // Filter by date if set
             if (dateFrom && dateTo) {
@@ -9488,8 +9611,11 @@ if (temp >= minTemp && temp <= maxTemp) {
             }
 
             tbody.innerHTML = html;
+            const archiveMonthsInRange = dateFrom ? getDataViewArchiveMonths(dateFrom, dateTo || dateFrom) : [];
+            const archiveNote = (archiveMonthsInRange.length > 0 && getDataViewArchiveMissing(dateFrom, dateTo || dateFrom).length === 0) ? ' (μαζί με αρχείο 📦)' : '';
             document.getElementById('dataViewInfo').textContent =
-                `Εμφάνιση ${limitedData.length} από ${data.length} καταγραφές`;
+                `Εμφάνιση ${limitedData.length} από ${data.length} καταγραφές${archiveNote}` +
+                (data.length > limitedData.length ? ' — όλες περιλαμβάνονται στο EXCEL/PDF' : '');
         }
 
         function formatDisplayDate(dateStr) {
@@ -9561,7 +9687,14 @@ if (temp >= minTemp && temp <= maxTemp) {
             }
         }
 
-        function filterDataView() {
+        async function filterDataView() {
+            // ✅ v10.3.17: Αν το διάστημα πάει πίσω από τα live, φέρνει πρώτα το αρχείο
+            const dateFrom = document.getElementById('dataViewDateFrom')?.value;
+            const dateTo = document.getElementById('dataViewDateTo')?.value;
+            if (dateFrom && dateTo) {
+                const status = await ensureDataViewArchive(dateFrom, dateTo);
+                notifyDataViewArchiveStatus(status);
+            }
             updateDataViewTable();
         }
 
@@ -9588,7 +9721,7 @@ if (temp >= minTemp && temp <= maxTemp) {
             }
         }
 
-        function exportDataViewExcel() {
+        async function exportDataViewExcel() {
             const dateFrom = document.getElementById('dataViewDateFrom')?.value;
             const dateTo = document.getElementById('dataViewDateTo')?.value;
 
@@ -9597,6 +9730,10 @@ if (temp >= minTemp && temp <= maxTemp) {
                 return;
             }
 
+            // ✅ v10.3.17: Φέρνει και το αρχείο 2 ετών αν το διάστημα το χρειάζεται
+            const archiveStatus = await ensureDataViewArchive(dateFrom, dateTo);
+            notifyDataViewArchiveStatus(archiveStatus);
+
             let rawData = [];
             let sheetName = '';
             let fileName = '';
@@ -9604,10 +9741,10 @@ if (temp >= minTemp && temp <= maxTemp) {
             if (currentDataView === 'temperatures') {
                 sheetName = 'Θερμοκρασίες';
                 fileName = 'Θερμοκρασίες_' + dateFrom + '_' + dateTo + '.xlsx';
-                rawData = (systemData.temperatures || []).filter(t => {
+                rawData = getDataViewSource('temperatures').filter(t => {   // v10.3.17: live + αρχείο
                     return t.date >= dateFrom && t.date <= dateTo;
                 });
-                rawData.sort((a, b) => a.date.localeCompare(b.date));
+                rawData.sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
 
                 // Transform to Excel format
                 const excelData = rawData.map(record => {
@@ -9656,10 +9793,10 @@ if (temp >= minTemp && temp <= maxTemp) {
             } else {
                 sheetName = 'Καθαριότητα';
                 fileName = 'Καθαριότητα_' + dateFrom + '_' + dateTo + '.xlsx';
-                rawData = (systemData.cleaning || []).filter(c => {
+                rawData = getDataViewSource('cleaning').filter(c => {   // v10.3.17: live + αρχείο
                     return c.date >= dateFrom && c.date <= dateTo;
                 });
-                rawData.sort((a, b) => a.date.localeCompare(b.date));
+                rawData.sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
 
                 // Transform to Excel format - fields are directly on record, not in fields object
                 const excelData = rawData.map(record => {
@@ -9726,7 +9863,7 @@ if (temp >= minTemp && temp <= maxTemp) {
             showNotification('📥 Αρχείο Excel κατέβηκε!');
         }
 
-        function exportDataViewPDF() {
+        async function exportDataViewPDF() {
             const dateFrom = document.getElementById('dataViewDateFrom')?.value;
             const dateTo = document.getElementById('dataViewDateTo')?.value;
 
@@ -9735,21 +9872,40 @@ if (temp >= minTemp && temp <= maxTemp) {
                 return;
             }
 
+            // ✅ v10.3.17: Αρχείο 2 ετών. ΠΡΟΣΟΧΗ: το PDF ανοίγει νέο παράθυρο - αν περιμένουμε internet
+            // πριν το ανοίξουμε, ο browser το μπλοκάρει. Άρα: αν λείπουν μήνες, τους φορτώνουμε
+            // και ζητάμε ένα 2ο πάτημα. Αν είναι ήδη φορτωμένοι (π.χ. μετά από ΦΙΛΤΡΑΡΙΣΜΑ), βγαίνει αμέσως.
+            const missingMonths = getDataViewArchiveMissing(dateFrom, dateTo);
+            if (missingMonths.length > 0) {
+                if (db && customerDocId) {
+                    const archiveStatus = await ensureDataViewArchive(dateFrom, dateTo);
+                    if (archiveStatus === 'ok') {
+                        updateDataViewTable();
+                        showNotification('📦 Φορτώθηκε το αρχείο - πατήστε ξανά PDF');
+                        return;
+                    }
+                    notifyDataViewArchiveStatus(archiveStatus);
+                    return;
+                } else {
+                    notifyDataViewArchiveStatus('offline');
+                }
+            }
+
             let data = [];
             let type = '';
 
             if (currentDataView === 'temperatures') {
                 type = 'Θερμοκρασίες';
-                data = (systemData.temperatures || []).filter(t => {
+                data = getDataViewSource('temperatures').filter(t => {   // v10.3.17: live + αρχείο
                     return t.date >= dateFrom && t.date <= dateTo;
                 });
-                data.sort((a, b) => a.date.localeCompare(b.date));
+                data.sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
             } else {
                 type = 'Καθαριότητα';
-                data = (systemData.cleaning || []).filter(c => {
+                data = getDataViewSource('cleaning').filter(c => {   // v10.3.17: live + αρχείο
                     return c.date >= dateFrom && c.date <= dateTo;
                 });
-                data.sort((a, b) => a.date.localeCompare(b.date));
+                data.sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
             }
 
             if (data.length === 0) {
