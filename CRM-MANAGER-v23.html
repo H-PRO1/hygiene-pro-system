@@ -1,0 +1,2239 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CRM Διαχείρισης Πελατών v23 - Hygiene Pro</title>
+
+    <!-- Firebase SDK -->
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+
+    <!-- XLSX Library for Excel Export -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+    <!-- v18: LZ-String για αποσυμπίεση store_data & backups (Customer App v10.3.14+) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
+
+    <!-- EmailJS SDK -->
+    <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@3/dist/email.min.js"></script>
+    <script>
+        const EMAILJS_SERVICE_ID = 'service_2tspzbv';
+        const EMAILJS_TEMPLATE_ID = 'template_xbg8nyo';
+        const EMAILJS_PUBLIC_KEY = 'anuoGycDnngvai0ev';
+        (function() { emailjs.init(EMAILJS_PUBLIC_KEY); })();
+    </script>
+
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: linear-gradient(135deg, #1e40af 0%, #4f46e5 100%); min-height: 100vh; padding: 20px; }
+        .container { max-width: 1600px; margin: 0 auto; }
+        .header { text-align: center; color: white; margin-bottom: 30px; }
+        .header h1 { font-size: 2.5em; margin-bottom: 10px; text-shadow: 2px 2px 4px rgba(0,0,0,0.3); }
+        .header p { font-size: 1.2em; opacity: 0.9; }
+        .dashboard { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 20px; margin-bottom: 30px; }
+        .stat-card { background: white; border-radius: 15px; padding: 25px; box-shadow: 0 10px 30px rgba(0,0,0,0.2); transition: transform 0.3s; }
+        .stat-card:hover { transform: translateY(-5px); }
+        .stat-card .icon { font-size: 2.5em; margin-bottom: 10px; }
+        .stat-card .label { font-size: 14px; color: #666; margin-bottom: 5px; }
+        .stat-card .value { font-size: 2.5em; font-weight: bold; color: #4f46e5; }
+        .stat-card.revenue .value { color: #10b981; }
+        .stat-card.expiring .value { color: #f59e0b; }
+        .stat-card.expired .value { color: #ef4444; }
+        .stat-card.demo .value { color: #8b5cf6; }
+        .card { background: white; border-radius: 15px; padding: 30px; box-shadow: 0 10px 30px rgba(0,0,0,0.2); margin-bottom: 20px; }
+        .card h2 { color: #4f46e5; margin-bottom: 20px; font-size: 1.8em; border-bottom: 3px solid #4f46e5; padding-bottom: 10px; }
+        .search-filter { display: flex; gap: 15px; margin-bottom: 20px; flex-wrap: wrap; }
+        .search-filter input, .search-filter select { padding: 12px; border: 2px solid #ddd; border-radius: 8px; font-size: 16px; flex: 1; min-width: 200px; }
+        .search-filter input:focus, .search-filter select:focus { outline: none; border-color: #4f46e5; }
+        .customers-table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+        .customers-table th, .customers-table td { padding: 15px; text-align: left; border-bottom: 1px solid #ddd; }
+        .customers-table th { background: #4f46e5; color: white; font-weight: 600; position: sticky; top: 0; cursor: pointer; user-select: none; }
+        .customers-table th:hover { background: #4338ca; }
+        .customers-table tr:hover { background: #f5f5f5; }
+        .status-badge { padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; display: inline-block; }
+        .status-active { background: #d1fae5; color: #065f46; }
+        .status-expiring { background: #fef3c7; color: #92400e; }
+        .status-expired { background: #fee2e2; color: #991b1b; }
+        .status-lifetime { background: #dbeafe; color: #1e40af; }
+        .status-suspended { background: #fecaca; color: #991b1b; }
+        .demo-badge { background: linear-gradient(135deg, #8b5cf6 0%, #a855f7 100%); color: white; padding: 3px 8px; border-radius: 10px; font-size: 10px; font-weight: bold; margin-left: 5px; }
+        .license-code { font-family: 'Courier New', monospace; font-size: 12px; background: #f0f4ff; padding: 5px 8px; border-radius: 5px; display: inline-block; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .btn { padding: 8px 15px; border: none; border-radius: 5px; cursor: pointer; font-size: 14px; margin: 2px; transition: all 0.3s; }
+        .btn-copy { background: #3b82f6; color: white; }
+        .btn-copy:hover { background: #2563eb; }
+        .btn-view { background: #4f46e5; color: white; }
+        .btn-view:hover { background: #4338ca; }
+        .btn-edit { background: #f59e0b; color: white; }
+        .btn-edit:hover { background: #d97706; }
+        .btn-delete { background: #ef4444; color: white; }
+        /* v22: κουμπιά email/εκτύπωσης (όπως v14) */
+        .btn-email { background: #3b82f6; color: white; }
+        .btn-reminder { background: #f59e0b; color: white; }
+        .btn-print { background: #06b6d4; color: white; }
+        .btn-email:disabled, .btn-reminder:disabled { opacity: 0.6; cursor: wait; }
+        .btn-delete:hover { background: #dc2626; }
+        .btn-renew { background: #8b5cf6; color: white; }
+        .btn-renew:hover { background: #7c3aed; }
+        .btn-suspend { background: #f97316; color: white; }
+        .btn-suspend:hover { background: #ea580c; }
+        .btn-activate { background: #22c55e; color: white; }
+        .btn-activate:hover { background: #16a34a; }
+        .btn-demo { background: linear-gradient(135deg, #8b5cf6 0%, #a855f7 100%); color: white; }
+        .btn-demo:hover { background: linear-gradient(135deg, #7c3aed 0%, #9333ea 100%); }
+        .btn-demo-off { background: #e5e7eb; color: #6b7280; }
+        .btn-demo-off:hover { background: #d1d5db; }
+        .btn-export { background: #4f46e5; color: white; padding: 12px 24px; font-size: 16px; font-weight: 600; }
+        .btn-export:hover { background: #4338ca; }
+        /* Records button */
+        .btn-records { background: linear-gradient(135deg, #06b6d4 0%, #0891b2 100%); color: white; }
+        .btn-records:hover { background: linear-gradient(135deg, #0891b2 0%, #0e7490 100%); }
+        /* v18: Backups button */
+        .btn-backups { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; }
+        .btn-backups:hover { background: linear-gradient(135deg, #5a6fd6 0%, #68419a 100%); }
+        .action-buttons { display: flex; gap: 5px; flex-wrap: wrap; }
+        .notification { background: #fef3c7; border-left: 4px solid #f59e0b; padding: 15px; border-radius: 8px; margin-bottom: 20px; }
+        .notification.error { background: #fee2e2; border-left-color: #ef4444; }
+        .notification strong { display: block; margin-bottom: 5px; }
+        .empty-state { text-align: center; padding: 60px 20px; color: #999; }
+        .empty-state .icon { font-size: 4em; margin-bottom: 20px; }
+        .empty-state h3 { font-size: 1.5em; margin-bottom: 10px; color: #666; }
+        .modal { display: none; position: fixed; z-index: 1000; left: 0; top: 0; width: 100%; height: 100%; background-color: rgba(0,0,0,0.5); overflow-y: auto; }
+        .modal.show { display: flex; align-items: center; justify-content: center; }
+        .modal-content { background: white; padding: 30px; border-radius: 15px; max-width: 600px; width: 90%; box-shadow: 0 10px 30px rgba(0,0,0,0.3); max-height: 90vh; overflow-y: auto; }
+        .modal-header { margin-bottom: 20px; }
+        .modal-header h3 { color: #4f46e5; font-size: 1.8em; }
+        .detail-grid { display: grid; gap: 15px; }
+        .detail-item { border-bottom: 1px solid #eee; padding-bottom: 10px; }
+        .detail-item .label { font-size: 12px; color: #666; margin-bottom: 5px; }
+        .detail-item .value { font-size: 16px; font-weight: 600; color: #333; }
+        .license-code-full { font-family: 'Courier New', monospace; background: #f0f4ff; padding: 15px; border-radius: 8px; word-break: break-all; margin: 10px 0; }
+        .modal-footer { margin-top: 20px; display: flex; gap: 10px; }
+        .btn-close { background: #6b7280; color: white; padding: 12px 24px; flex: 1; }
+        .btn-close:hover { background: #4b5563; }
+        .alert { padding: 15px; border-radius: 8px; margin: 15px 0; display: none; }
+        .alert.show { display: block; }
+        .alert-success { background: #dbeafe; color: #1e40af; border-left: 4px solid #3b82f6; }
+        .export-section { display: flex; justify-content: flex-end; margin-bottom: 20px; }
+        .form-group { margin-bottom: 20px; }
+        .form-group label { display: block; margin-bottom: 8px; font-weight: 600; color: #333; }
+        .form-group input, .form-group select { width: 100%; padding: 12px; border: 2px solid #ddd; border-radius: 8px; font-size: 16px; }
+        .form-group input:focus, .form-group select:focus { outline: none; border-color: #4f46e5; }
+        .btn-primary { background: #4f46e5; color: white; padding: 12px 24px; flex: 1; }
+        .btn-primary:hover { background: #4338ca; }
+        .btn-secondary { background: #6b7280; color: white; padding: 12px 24px; flex: 1; }
+        .btn-secondary:hover { background: #4b5563; }
+        /* v17: Records Modal Styles - UPDATED */
+        .records-modal-content { max-width: 1000px; }
+        .records-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 15px; }
+        .records-table th { background: #06b6d4; color: white; padding: 10px; text-align: left; }
+        .records-table td { padding: 8px 10px; border-bottom: 1px solid #eee; }
+        .records-table tr:hover { background: #f0f9ff; }
+        .records-section { margin-bottom: 25px; }
+        .records-section h4 { color: #0891b2; margin-bottom: 10px; padding-bottom: 5px; border-bottom: 2px solid #06b6d4; }
+        .records-count { background: #06b6d4; color: white; padding: 2px 8px; border-radius: 10px; font-size: 12px; margin-left: 10px; }
+        .btn-download-excel { background: #10b981; color: white; padding: 10px 20px; margin: 5px; }
+        .btn-download-excel:hover { background: #059669; }
+        .date-filter { display: flex; gap: 10px; align-items: center; margin-bottom: 15px; flex-wrap: wrap; }
+        .date-filter input { padding: 8px; border: 2px solid #ddd; border-radius: 6px; }
+        .date-filter button { padding: 8px 15px; }
+        .loading-spinner { text-align: center; padding: 40px; color: #666; }
+        @media (max-width: 768px) {
+            .dashboard { grid-template-columns: 1fr; }
+            .search-filter { flex-direction: column; }
+            .search-filter input, .search-filter select { width: 100%; }
+            .customers-table { font-size: 12px; }
+            .customers-table th, .customers-table td { padding: 8px; }
+        }
+    </style>
+</head>
+<body>
+<!-- ==================== ΚΛΕΙΔΑΡΙΑ: Σύνδεση με Google (CRM v23 / License Generator v3) ==================== -->
+<div id="loginOverlay" style="position:fixed; inset:0; z-index:100000; background:linear-gradient(135deg,#4f46e5 0%,#7c3aed 100%); display:flex; align-items:center; justify-content:center;">
+    <div style="background:white; border-radius:18px; padding:40px 35px; max-width:420px; width:90%; text-align:center; box-shadow:0 20px 60px rgba(0,0,0,0.3); font-family:Arial,sans-serif;">
+        <div style="font-size:48px; margin-bottom:10px;">🔐</div>
+        <h2 style="margin:0 0 8px 0; color:#4f46e5;">CRM Hygiene Pro v23</h2>
+        <p style="color:#555; margin:0 0 25px 0; line-height:1.5;">Συνδεθείτε με τον λογαριασμό Google της επιχείρησης<br><b>hygieneprohellas@gmail.com</b></p>
+        <button id="googleLoginBtn" onclick="signInWithGoogle()" style="background:#fff; border:2px solid #4285f4; color:#1f2937; padding:14px 22px; border-radius:10px; font-size:16px; font-weight:600; cursor:pointer; width:100%;">
+            <span style="color:#4285f4; font-weight:bold;">G</span>&nbsp; Σύνδεση με Google
+        </button>
+        <p id="loginMessage" style="color:#dc2626; margin:18px 0 0 0; min-height:20px; font-size:14px;"></p>
+    </div>
+</div>
+<div id="adminUserBar" style="display:none; position:fixed; top:8px; right:12px; z-index:9999; background:rgba(255,255,255,0.95); border-radius:20px; padding:6px 12px; font-size:12px; font-family:Arial,sans-serif; box-shadow:0 2px 8px rgba(0,0,0,0.15);">
+    👤 <span id="adminUserEmail"></span> · <a href="#" onclick="signOutAdmin(); return false;" style="color:#dc2626; text-decoration:none; font-weight:600;">Αποσύνδεση</a>
+</div>
+<script>
+    // Μόνο αυτοί οι λογαριασμοί ανοίγουν το εργαλείο (ίδιοι με τους κανόνες της Firebase)
+    const ADMIN_EMAILS = ['hygieneprohellas@gmail.com', 'spyroskampakos75@gmail.com'];
+
+    function isAdminUser(user) {
+        return !!(user && user.email && user.emailVerified !== false && ADMIN_EMAILS.includes(String(user.email).toLowerCase()));
+    }
+    function showLoginOverlay(msg) {
+        document.getElementById('loginOverlay').style.display = 'flex';
+        document.getElementById('adminUserBar').style.display = 'none';
+        document.getElementById('loginMessage').textContent = msg || '';
+    }
+    function hideLoginOverlay(user) {
+        document.getElementById('loginOverlay').style.display = 'none';
+        document.getElementById('adminUserEmail').textContent = user.email;
+        document.getElementById('adminUserBar').style.display = 'block';
+    }
+    async function signInWithGoogle() {
+        const btn = document.getElementById('googleLoginBtn');
+        const msg = document.getElementById('loginMessage');
+        if (typeof firebase === 'undefined' || typeof firebase.auth !== 'function') { msg.textContent = '❌ Η σύνδεση δεν φορτώθηκε. Κάντε refresh (Ctrl+Shift+R).'; return; }
+        btn.disabled = true; msg.style.color = '#555'; msg.textContent = '⏳ Άνοιγμα παραθύρου Google...';
+        try {
+            const provider = new firebase.auth.GoogleAuthProvider();
+            provider.setCustomParameters({ prompt: 'select_account' });
+            await firebase.auth().signInWithPopup(provider);
+            if (msg.textContent.indexOf('⏳') === 0) msg.textContent = ''; // κρατάμε το ⛔ αν ο λογαριασμός απορρίφθηκε
+        } catch (e) {
+            msg.style.color = '#dc2626';
+            const c = (e && e.code) || '';
+            if (c === 'auth/popup-closed-by-user' || c === 'auth/cancelled-popup-request') msg.textContent = '';
+            else if (c === 'auth/popup-blocked') msg.textContent = '⚠️ Ο browser μπλόκαρε το παράθυρο σύνδεσης. Επιτρέψτε τα αναδυόμενα (pop-ups) και ξαναπατήστε.';
+            else if (c === 'auth/unauthorized-domain') msg.textContent = '⚠️ Στο Firebase Console λείπει το h-pro1.github.io από τα «Authorized domains».';
+            else if (c === 'auth/operation-not-allowed') msg.textContent = '⚠️ Η «Σύνδεση με Google» δεν έχει ενεργοποιηθεί στο Firebase Console.';
+            else msg.textContent = '❌ Σφάλμα σύνδεσης: ' + ((e && e.message) || e);
+        }
+        btn.disabled = false;
+    }
+    // Αν η Firebase αρνηθεί αποθήκευση -> ΜΗΝΥΜΑ (όχι σιωπηλό σφάλμα)
+    function firebaseWriteError(what, e) {
+        console.log(what + ' error:', e);
+        const denied = e && (e.code === 'permission-denied' || /insufficient permissions/i.test(e.message || ''));
+        alert((denied ? '⛔ Η Firebase ΑΡΝΗΘΗΚΕ την αποθήκευση (' + what + ').\n\nΒεβαιωθείτε ότι είστε συνδεδεμένος με hygieneprohellas@gmail.com και ξαναδοκιμάστε.'
+                      : '❌ Σφάλμα αποθήκευσης στη Firebase (' + what + '): ' + ((e && e.message) || e)));
+    }
+    function signOutAdmin() {
+        if (typeof firebase !== 'undefined' && firebase.auth) firebase.auth().signOut();
+    }
+    // Καλείται από την initFirebase: τα δεδομένα φορτώνουν ΜΟΝΟ αφού συνδεθεί επιτρεπόμενος λογαριασμός
+    function startAuthGate(onReady) {
+        if (typeof firebase === 'undefined' || typeof firebase.auth !== 'function') {
+            showLoginOverlay('❌ Η σύνδεση δεν φορτώθηκε. Κάντε refresh (Ctrl+Shift+R).');
+            return;
+        }
+        let started = false;
+        firebase.auth().onAuthStateChanged(user => {
+            if (isAdminUser(user)) {
+                hideLoginOverlay(user);
+                if (!started) { started = true; onReady(); }
+            } else if (user) {
+                const em = user.email;
+                showLoginOverlay('⛔ Ο λογαριασμός ' + em + ' δεν έχει πρόσβαση. Συνδεθείτε με hygieneprohellas@gmail.com.');
+                firebase.auth().signOut();
+            } else {
+                showLoginOverlay(document.getElementById('loginMessage').textContent);
+            }
+        });
+    }
+</script>
+<!-- ==================== /ΚΛΕΙΔΑΡΙΑ ==================== -->
+
+    <div class="container">
+        <div class="header">
+            <div style="display: flex; align-items: center; justify-content: center; gap: 20px; flex-wrap: wrap;">
+                <img src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNTEyIiBoZWlnaHQ9IjUxMiIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KICA8cmVjdCB3aWR0aD0iNTEyIiBoZWlnaHQ9IjUxMiIgZmlsbD0iIzAwMDAwMCIvPgogIDxwYXRoIGQ9Ik0gMjU2IDUwIEMgMjU2IDUwLCAzODAgMTgwLCAzODAgMjkwIEMgMzgwIDM2MCwgMzIwIDQyMCwgMjU2IDQyMCBDIDE5MiA0MjAsIDEzMiAzNjAsIDEzMiAyOTAgQyAxMzIgMTgwLCAyNTYgNTAsIDI1NiA1MCBaIiBmaWxsPSJub25lIiBzdHJva2U9IiNDMEMwQzAiIHN0cm9rZS13aWR0aD0iMTAiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KICA8dGV4dCB4PSIyNTYiIHk9IjI4MCIgZm9udC1mYW1pbHk9IkFyaWFsLCBzYW5zLXNlcmlmIiBmb250LXNpemU9IjcyIiBmb250LXdlaWdodD0iYm9sZCIgZmlsbD0iI0MwQzBDMCIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZG9taW5hbnQtYmFzZWxpbmU9Im1pZGRsZSI+SC1QUk88L3RleHQ+CiAgPHRleHQgeD0iMjU2IiB5PSIzMzAiIGZvbnQtZmFtaWx5PSJBcmlhbCwgc2Fucy1zZXJpZiIgZm9udC1zaXplPSIxOCIgZmlsbD0iI0MwQzBDMCIgdGV4dC1hbmNob3I9Im1pZGRsZSIgb3BhY2l0eT0iMC45Ij5IWUdJRU5FIFNZU1RFTTwvdGV4dD4KPC9zdmc+" alt="H-PRO Logo" style="width: 80px; height: 80px; filter: drop-shadow(2px 2px 4px rgba(0,0,0,0.3));">
+                <div>
+                    <h1 style="margin: 0;">📊 CRM Διαχείρισης Πελατών v23</h1>
+                    <p style="margin: 5px 0 0 0;">Hygiene Pro - Customer Relationship Management</p>
+                    <p id="firebaseStatus" style="margin: 5px 0 0 0; font-size: 13px;">☁️ <span style="color: #f59e0b;">Firebase: Αναμονή...</span></p>
+                </div>
+            </div>
+        </div>
+
+        <div id="notificationsArea"></div>
+
+        <!-- Dashboard Stats -->
+        <div class="dashboard">
+            <div class="stat-card"><div class="icon">👥</div><div class="label">Σύνολο Πελατών</div><div class="value" id="totalCustomers">0</div></div>
+            <div class="stat-card"><div class="icon">✅</div><div class="label">Ενεργοί</div><div class="value" id="activeCustomers">0</div></div>
+            <div class="stat-card expiring"><div class="icon">⚠️</div><div class="label">Λήγουν Σύντομα</div><div class="value" id="expiringCustomers">0</div></div>
+            <div class="stat-card expired"><div class="icon">❌</div><div class="label">Έληξαν</div><div class="value" id="expiredCustomers">0</div></div>
+            <div class="stat-card"><div class="icon">🎉</div><div class="label">Lifetime</div><div class="value" id="lifetimeCustomers">0</div></div>
+            <div class="stat-card demo"><div class="icon">🏷️</div><div class="label">DEMO Πελάτες</div><div class="value" id="demoCustomers">0</div></div>
+            <div class="stat-card revenue"><div class="icon">💰</div><div class="label">Συνολικά Έσοδα</div><div class="value" id="totalRevenue">€0</div></div>
+            <div class="stat-card revenue"><div class="icon">📈</div><div class="label">Μηνιαία Recurring</div><div class="value" id="monthlyRevenue">€0</div></div>
+            <div class="stat-card" style="border-left: 4px solid #667eea;"><div class="icon">🏪</div><div class="label">Σύνολο Καταστημάτων</div><div class="value" id="totalStores" style="color: #667eea;">0</div></div>
+        </div>
+
+        <!-- Email Settings -->
+        <div class="card" style="margin-bottom: 20px;">
+            <h2>⚙️ Ρυθμίσεις Email</h2>
+            <div style="max-width: 600px;">
+                <div style="margin-bottom: 15px;">
+                    <label style="display: block; margin-bottom: 8px; font-weight: 600;">Email Επικοινωνίας (μπαίνει στην υπογραφή των email προς πελάτες):</label>
+                    <input type="email" id="systemEmail" value="hygieneprohellas@gmail.com" style="width: 100%; padding: 12px; border: 2px solid #ddd; border-radius: 8px;">
+                </div>
+                <button onclick="saveEmailSettings()" style="padding: 12px 24px; background: #4f46e5; color: white; border: none; border-radius: 8px; cursor: pointer; font-weight: 600;">💾 Αποθήκευση</button>
+            </div>
+        </div>
+
+        <!-- Main Card -->
+        <div class="card">
+            <h2>Λίστα Πελατών</h2>
+
+            <div class="export-section">
+                <button class="btn btn-export" onclick="exportToCSV()">📥 Export CSV</button>
+                <button class="btn btn-export" onclick="exportBackupCRM()" style="background: #10b981;">💾 Backup JSON</button>
+                <button class="btn btn-export" id="fullBackupBtn" onclick="exportFullDatabase()" style="background: #0f766e;" title="Κατεβάζει ΟΛΗ τη Firebase σε αρχείο">🗄️ Πλήρες Αντίγραφο Βάσης</button>
+                <button class="btn btn-export" onclick="document.getElementById('restoreFileInput').click()" style="background: #f59e0b;">📤 Επαναφορά</button>
+                <input type="file" id="restoreFileInput" accept=".json" style="display: none;" onchange="restoreFromBackup(event)">
+                <button class="btn btn-export" onclick="printAllCustomersCRM()" style="background: #06b6d4;">🖨️ Εκτύπωση</button>
+            </div>
+
+            <div class="search-filter">
+                <input type="text" id="searchInput" placeholder="🔍 Αναζήτηση (Επωνυμία, Τηλέφωνο)">
+                <select id="filterStatus">
+                    <option value="all">Όλοι</option>
+                    <option value="active">Ενεργοί</option>
+                    <option value="expiring">Λήγουν Σύντομα</option>
+                    <option value="expired">Έληξαν</option>
+                    <option value="lifetime">Lifetime</option>
+                    <option value="demo">🏷️ DEMO</option>
+                </select>
+                <select id="filterPackage">
+                    <option value="all">Όλα τα Πακέτα</option>
+                    <option value="demo">Demo</option>
+                    <option value="monthly">Μηνιαίο</option>
+                    <option value="quarterly">Τρίμηνο</option>
+                    <option value="biannual">Εξάμηνο</option>
+                    <option value="annual">Ετήσιο</option>
+                    <option value="lifetime">Lifetime</option>
+                </select>
+            </div>
+
+            <div class="alert alert-success" id="copyAlert">✅ Ο κωδικός αντιγράφηκε!</div>
+
+            <div id="bulkEmailControls" style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 15px 20px; border-radius: 10px; margin-bottom: 15px; display: flex; align-items: center; gap: 15px; flex-wrap: wrap;">
+                <span style="color: white; font-weight: 600;">📢 Μαζική Αποστολή:</span>
+                <button onclick="selectAllCustomers()" style="padding: 8px 15px; background: white; border: none; border-radius: 6px; cursor: pointer;">☑️ Επιλογή Όλων</button>
+                <button onclick="deselectAllCustomers()" style="padding: 8px 15px; background: white; border: none; border-radius: 6px; cursor: pointer;">⬜ Αποεπιλογή</button>
+                <span id="selectedCount" style="color: white;">Επιλεγμένοι: 0</span>
+                <button onclick="openBulkEmailModal()" style="padding: 10px 20px; background: #10b981; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; margin-left: auto;">📧 ΑΠΟΣΤΟΛΗ</button>
+            </div>
+
+            <div style="overflow-x: auto;">
+                <table class="customers-table" id="customersTable">
+                    <thead>
+                        <tr>
+                            <th style="width: 40px;"><input type="checkbox" id="selectAllCheckbox" onchange="toggleAllCheckboxes(this.checked)"></th>
+                            <th onclick="sortTable('companyName')">Επωνυμία ↕</th>
+                            <th onclick="sortTable('phone')">Τηλέφωνο ↕</th>
+                            <th onclick="sortTable('package')">Πακέτο ↕</th>
+                            <th onclick="sortTable('expiryDate')">Λήξη ↕</th>
+                            <th onclick="sortTable('status')">Κατάσταση ↕</th>
+                            <th style="width: 60px;">DEMO</th>
+                            <th style="width: 420px;">Ενέργειες</th>
+                        </tr>
+                    </thead>
+                    <tbody id="customersTableBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- v17: Customer Records Modal - UPDATED with correct columns -->
+    <div id="recordsModal" class="modal">
+        <div class="modal-content records-modal-content">
+            <div class="modal-header" style="background: linear-gradient(135deg, #06b6d4 0%, #0891b2 100%); margin: -30px -30px 20px -30px; padding: 20px 30px; border-radius: 15px 15px 0 0;">
+                <h3 style="color: white; margin: 0;">📊 Καταγραφές Πελάτη</h3>
+                <p id="recordsCustomerInfo" style="color: rgba(255,255,255,0.9); margin: 5px 0 0 0; font-size: 14px;"></p>
+            </div>
+
+            <div class="date-filter">
+                <label>📅 Από:</label>
+                <input type="date" id="recordsDateFrom">
+                <label>Έως:</label>
+                <input type="date" id="recordsDateTo">
+                <button class="btn btn-view" onclick="loadCustomerRecords()">🔍 Φόρτωση</button>
+            </div>
+
+            <div id="recordsLoading" class="loading-spinner" style="display: none;">
+                ⏳ Φόρτωση καταγραφών από Firebase...
+            </div>
+
+            <div id="recordsContent">
+                <!-- Temperatures Section -->
+                <div class="records-section">
+                    <h4>🌡️ ΘΕΡΜΟΚΡΑΣΙΕΣ <span id="tempCount" class="records-count">0</span></h4>
+                    <div id="temperaturesTable"></div>
+                    <button class="btn btn-download-excel" onclick="downloadTemperaturesExcel()">📥 ΚΑΤΕΒΑΣΕ EXCEL ΘΕΡΜΟΚΡΑΣΙΩΝ</button>
+                </div>
+
+                <!-- Cleanings Section -->
+                <div class="records-section">
+                    <h4>🧹 ΚΑΘΑΡΙΣΜΟΙ <span id="cleanCount" class="records-count">0</span></h4>
+                    <div id="cleaningsTable"></div>
+                    <button class="btn btn-download-excel" onclick="downloadCleaningsExcel()">📥 ΚΑΤΕΒΑΣΕ EXCEL ΚΑΘΑΡΙΣΜΩΝ</button>
+                </div>
+
+                <div style="text-align: center; margin-top: 20px; padding-top: 20px; border-top: 2px solid #eee;">
+                    <button class="btn btn-download-excel" onclick="downloadAllRecordsExcel()" style="background: #4f46e5; padding: 15px 30px; font-size: 16px;">
+                        📥 ΚΑΤΕΒΑΣΕ ΟΛΑ ΣΕ ΕΝΑ EXCEL
+                    </button>
+                </div>
+            </div>
+
+            <div class="modal-footer">
+                <button class="btn btn-close" onclick="closeRecordsModal()">❌ Κλείσιμο</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- v18: Backups Modal - Αρχείο 2 Ετών (ΕΦΕΤ) -->
+    <div id="backupsModal" class="modal">
+        <div class="modal-content" style="max-width: 850px;">
+            <div class="modal-header" style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); margin: -30px -30px 20px -30px; padding: 20px 30px; border-radius: 15px 15px 0 0;">
+                <h3 style="color: white; margin: 0;">📦 Αρχειοθετημένα Δεδομένα (2 Έτη - ΕΦΕΤ)</h3>
+                <p id="backupsCustomerInfo" style="color: rgba(255,255,255,0.9); margin: 5px 0 0 0; font-size: 14px;"></p>
+            </div>
+
+            <div id="backupsLoading" class="loading-spinner" style="display: none;">⏳ Φόρτωση αρχείου από Firebase...</div>
+            <div id="backupsContent"></div>
+
+            <div style="text-align: center; margin-top: 20px; padding-top: 20px; border-top: 2px solid #eee;">
+                <button class="btn btn-download-excel" onclick="downloadAllBackups()" style="background: #4f46e5; padding: 15px 30px; font-size: 16px;">
+                    📥 ΛΗΨΗ ΟΛΩΝ ΣΕ EXCEL (Live 6 μηνών + Αρχείο 18 μηνών = 2 ΕΤΗ)
+                </button>
+                <!-- v22: Αποστολή του Excel 2 ετών (Gmail / Κοινοποίηση) -->
+                <button class="btn" id="sendAllBackupsBtn" onclick="prepareSendAllBackups()" style="background: #10b981; color: white; padding: 15px 30px; font-size: 16px; margin-top: 10px;">
+                    📤 ΑΠΟΣΤΟΛΗ ΜΕ EMAIL (το Excel των 2 ετών)
+                </button>
+                <div id="sendBackupsPanel" style="display: none; margin-top: 15px; padding: 15px; background: #ecfdf5; border: 2px solid #10b981; border-radius: 10px; text-align: left;"></div>
+            </div>
+
+            <div class="modal-footer">
+                <button class="btn btn-close" onclick="closeBackupsModal()">❌ Κλείσιμο</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bulk Email Modal -->
+    <div id="bulkEmailModal" class="modal">
+        <div class="modal-content" style="max-width: 700px;">
+            <div class="modal-header" style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);"><h3 style="color: white;">📢 Μαζική Αποστολή Email</h3></div>
+            <form id="bulkEmailForm" onsubmit="sendBulkEmail(event)">
+                <div class="form-group"><label>Επιλεγμένοι Παραλήπτες:</label><div id="bulkRecipientsList" style="background: #f0f9ff; padding: 10px; border-radius: 8px; max-height: 100px; overflow-y: auto;"></div></div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px;">
+                    <div class="form-group"><label>📋 Πρότυπο:</label><select id="bulkTemplate" onchange="applyBulkTemplate()" style="width: 100%; padding: 12px; border: 2px solid #ddd; border-radius: 8px;"><option value="">-- Κενό --</option><option value="newVersion">🆕 Νέα Έκδοση</option><option value="maintenance">🔧 Συντήρηση</option><option value="christmas">🎄 Χριστούγεννα</option><option value="easter">🐣 Πάσχα</option><option value="newyear">🎉 Καλή Χρονιά</option><option value="general">📢 Γενική</option></select></div>
+                    <div class="form-group"><label>👋 Προσφώνηση:</label><select id="bulkGreeting" onchange="updateGreetingPreview()" style="width: 100%; padding: 12px; border: 2px solid #ddd; border-radius: 8px;"><option value="company">Αγαπητέ {ΕΠΩΝΥΜΙΑ}</option><option value="customer">Αγαπητέ πελάτη</option><option value="formal">Αγαπητέ/ή κύριε/κυρία</option><option value="none">Χωρίς</option></select></div>
+                </div>
+                <div class="form-group"><label>Θέμα *</label><input type="text" id="bulkEmailSubject" required></div>
+                <div class="form-group"><label>Μήνυμα *</label><textarea id="bulkEmailMessage" required rows="6" style="width: 100%; padding: 12px; border: 2px solid #ddd; border-radius: 8px;"></textarea></div>
+                <div style="background: #e0f2fe; padding: 12px; border-radius: 8px; margin-bottom: 15px;"><strong>💡 Preview:</strong> <span id="greetingPreview">Αγαπητέ {ΕΠΩΝΥΜΙΑ},</span></div>
+                <div class="modal-footer"><button type="button" onclick="closeBulkEmailModal()" style="padding: 12px 25px; background: #6b7280; color: white; border: none; border-radius: 8px; cursor: pointer;">Ακύρωση</button><button type="submit" id="bulkSendBtn" style="padding: 12px 25px; background: #10b981; color: white; border: none; border-radius: 8px; cursor: pointer;">📧 ΑΠΟΣΤΟΛΗ</button></div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Edit Customer Modal -->
+    <div id="editModal" class="modal">
+        <div class="modal-content" style="max-width: 600px;">
+            <div class="modal-header"><h3>✏️ Επεξεργασία Πελάτη</h3></div>
+            <form id="editForm">
+                <input type="hidden" id="editCustomerId">
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px;">
+                    <div class="form-group" style="grid-column: 1 / -1;"><label>Επωνυμία *</label><input type="text" id="editCompanyName" required></div>
+                    <div class="form-group"><label>Τηλέφωνο *</label><input type="tel" id="editPhone" required></div>
+                    <div class="form-group"><label>Email</label><input type="email" id="editEmail"></div>
+                    <div class="form-group"><label>ΑΦΜ</label><input type="text" id="editAfm"></div>
+                    <div class="form-group"><label>Υπεύθυνος</label><input type="text" id="editManager"></div>
+                    <div class="form-group" style="grid-column: 1 / -1;"><label>Διεύθυνση</label><div style="display: grid; grid-template-columns: 2fr 1fr; gap: 10px;"><input type="text" id="editAddress" placeholder="Οδός"><input type="text" id="editAddressNumber" placeholder="Αριθμός"></div></div>
+                    <div class="form-group"><label>Πόλη</label><input type="text" id="editCity"></div>
+                    <div class="form-group"><label>Τ.Κ.</label><input type="text" id="editPostalCode"></div>
+                    <div class="form-group"><label>Καταστήματα</label><input type="number" id="editStoreCount" min="1" value="1"></div>
+                    <div class="form-group"><label>Πακέτο *</label><select id="editPackage" required><option value="demo">DEMO - €0</option><option value="monthly">Μηνιαίο - €30</option><option value="quarterly">Τρίμηνο - €50</option><option value="biannual">Εξάμηνο - €90</option><option value="annual">Ετήσιο - €160</option><option value="lifetime">Lifetime - €399</option></select></div>
+                    <div class="form-group"><label>Λήξη *</label><input type="date" id="editExpiryDate" required></div>
+                    <div class="form-group" style="grid-column: 1 / -1;"><label>Σημειώσεις</label><input type="text" id="editNotes"></div>
+                </div>
+                <div class="modal-footer"><button type="button" class="btn btn-secondary" onclick="closeEditModal()">Ακύρωση</button><button type="submit" class="btn btn-primary">💾 Αποθήκευση</button></div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Customer Detail Modal -->
+    <div id="customerModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header"><h3>📋 Στοιχεία Πελάτη</h3></div>
+            <div class="detail-grid" id="customerDetails"></div>
+            <div class="modal-footer"><button class="btn btn-close" onclick="closeCustomerModal()">Κλείσιμο</button></div>
+        </div>
+    </div>
+
+    <script>
+        // Package pricing
+        const packagePricing = { 'demo': 0, 'monthly': 30, 'quarterly': 50, 'biannual': 90, 'annual': 160, 'lifetime': 399 };
+        const packageNames = { 'demo': 'DEMO - 0€', 'monthly': 'Μηνιαίο - 30€', 'quarterly': 'Τρίμηνο - 50€', 'biannual': 'Εξάμηνο - 90€', 'annual': 'Ετήσιο - 160€', 'lifetime': 'Lifetime - 399€' };
+
+        let allCustomers = [];
+        let sortOrder = {};
+        const embeddedBackupData = [];
+
+        // v17: Store current customer records data
+        let currentRecordsCustomer = null;
+        let currentTemperatures = [];
+        let currentCleanings = [];
+
+        function initializeCustomers() { loadCustomers(); displayCustomers(); }
+        document.addEventListener('DOMContentLoaded', initializeCustomers);
+
+        function loadCustomers() {
+            const customers = JSON.parse(localStorage.getItem('licenseCustomers') || '[]');
+            allCustomers = customers;
+            return customers;
+        }
+
+        // Firebase
+        let db = null;
+        let firebaseReady = false;
+
+        function initFirebase() {
+            try {
+                if (typeof firebase !== 'undefined') {
+                    const firebaseConfig = {
+                        apiKey: "AIzaSyButfpT7AZTJZ8vXs8pkvSwwPFOemMadTE",
+                        authDomain: "hygiene-pro-crm.firebaseapp.com",
+                        projectId: "hygiene-pro-crm",
+                        storageBucket: "hygiene-pro-crm.firebasestorage.app",
+                        messagingSenderId: "938318779496",
+                        appId: "1:938318779496:web:c39b3aa23ba40fc75417dd"
+                    };
+                    firebase.initializeApp(firebaseConfig);
+                    db = firebase.firestore();
+
+                    // ✅ v19: Long Polling αντί WebChannel - ΙΔΙΟ fix με Customer App v10.3.14
+                    // Διορθώνει το "κόλλημα" στη φόρτωση μεγάλων store_data documents
+                    db.settings({
+                        experimentalForceLongPolling: true,
+                        useFetchStreams: false
+                    });
+                    // v23: ΚΛΕΙΔΑΡΙΑ - πρώτα σύνδεση με Google, μετά φόρτωση δεδομένων
+                    startAuthGate(() => {
+                        firebaseReady = true;
+                        updateFirebaseStatus(true);
+                        loadFromFirebase();
+                    });
+                }
+            } catch (e) { updateFirebaseStatus(false); }
+        }
+
+        function loadFromFirebase() {
+            if (!db) return;
+            db.collection('customers').get().then(snapshot => {
+                const firebaseCustomers = [];
+                snapshot.forEach(doc => firebaseCustomers.push(doc.data()));
+                const localCustomers = loadCustomers();
+                if (firebaseCustomers.length > 0) {
+                    localStorage.setItem('licenseCustomers', JSON.stringify(firebaseCustomers));
+                    allCustomers = firebaseCustomers;
+                    updateDashboard();
+                    displayCustomers();
+                } else if (localCustomers.length > 0) {
+                    syncAllToFirebase(localCustomers);
+                }
+                updateFirebaseStatus(true);
+            }).catch(e => updateFirebaseStatus(false));
+        }
+
+        function syncAllToFirebase(customers) {
+            if (!db || !customers) return;
+            customers.forEach(customer => {
+                db.collection('customers').doc(String(customer.id)).set(customer).catch(e => console.log('Sync error:', e));
+            });
+        }
+
+        function updateFirebaseStatus(connected) {
+            const el = document.getElementById('firebaseStatus');
+            if (el) el.innerHTML = connected ? '☁️ <span style="color: #10b981;">Firebase Συνδεδεμένο</span>' : '☁️ <span style="color: #ef4444;">Offline</span>';
+        }
+
+        setTimeout(initFirebase, 500);
+
+        // =============================================
+        // v17: CUSTOMER RECORDS FUNCTIONS - FIXED!
+        // Now displays EXACTLY like the Customer App
+        // =============================================
+
+        function openRecordsModal(customerId) {
+            const customer = allCustomers.find(c => c.id === customerId);
+            if (!customer) return;
+
+            currentRecordsCustomer = customer;
+            document.getElementById('recordsCustomerInfo').textContent = customer.companyName + ' (' + customer.phone + ')';
+
+            // Set default dates (last 30 days)
+            const today = new Date();
+            const thirtyDaysAgo = new Date(today.getTime() - 30 * 24 * 60 * 60 * 1000);
+            document.getElementById('recordsDateTo').value = today.toISOString().split('T')[0];
+            document.getElementById('recordsDateFrom').value = thirtyDaysAgo.toISOString().split('T')[0];
+
+            document.getElementById('recordsModal').classList.add('show');
+            loadCustomerRecords();
+        }
+
+        function closeRecordsModal() {
+            document.getElementById('recordsModal').classList.remove('show');
+            currentRecordsCustomer = null;
+            currentTemperatures = [];
+            currentCleanings = [];
+        }
+
+        function loadCustomerRecords() {
+            if (!currentRecordsCustomer || !db) {
+                alert('❌ Firebase δεν είναι συνδεδεμένο!');
+                return;
+            }
+
+            const phone = currentRecordsCustomer.phone;
+            const storeDataId = 'customer_' + phone;
+            const dateFrom = document.getElementById('recordsDateFrom').value;
+            const dateTo = document.getElementById('recordsDateTo').value;
+
+            document.getElementById('recordsLoading').style.display = 'block';
+            document.getElementById('recordsContent').style.display = 'none';
+
+            // Load from store_data collection
+            db.collection('store_data').doc(storeDataId).get().then(doc => {
+                document.getElementById('recordsLoading').style.display = 'none';
+                document.getElementById('recordsContent').style.display = 'block';
+
+                if (!doc.exists) {
+                    document.getElementById('temperaturesTable').innerHTML = '<p style="color: #999; text-align: center;">Δεν βρέθηκαν δεδομένα για αυτόν τον πελάτη.</p>';
+                    document.getElementById('cleaningsTable').innerHTML = '<p style="color: #999; text-align: center;">Δεν βρέθηκαν δεδομένα.</p>';
+                    document.getElementById('tempCount').textContent = '0';
+                    document.getElementById('cleanCount').textContent = '0';
+                    return;
+                }
+
+                // ✅ v18 FIX: Αποσυμπίεση - η Customer App v10.3.14+ αποθηκεύει {compressed:true, data}
+                const data = decompressStoreDoc(doc.data());
+                const temperatures = mergeKeepFirst('temperatures', data.temperatures);   // ✅ v21: χωρίς διπλά
+                const cleanings = mergeKeepFirst('cleaning', data.cleaning); // ✅ FIXED: 'cleaning' not 'cleanings'
+
+                // Filter by date
+                currentTemperatures = temperatures.filter(t => {
+                    if (!t.date) return false;
+                    return t.date >= dateFrom && t.date <= dateTo;
+                }).sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
+
+                currentCleanings = cleanings.filter(c => {
+                    if (!c.date) return false;
+                    return c.date >= dateFrom && c.date <= dateTo;
+                }).sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
+
+                displayTemperatures();
+                displayCleanings();
+
+            }).catch(e => {
+                document.getElementById('recordsLoading').style.display = 'none';
+                document.getElementById('recordsContent').style.display = 'block';
+                console.error('Error loading records:', e);
+                alert('❌ Σφάλμα φόρτωσης: ' + e.message);
+            });
+        }
+
+        // v17: Display Temperatures - SAME as Customer App
+        // Columns: ΗΜΕΡΟΜΗΝΙΑ, ΩΡΑ, ΕΞΟΠΛΙΣΜΟΣ, ΘΕΡΜΟΚΡΑΣΙΑ, ΚΑΤΑΣΤΑΣΗ
+        function displayTemperatures() {
+            const container = document.getElementById('temperaturesTable');
+            document.getElementById('tempCount').textContent = currentTemperatures.length;
+
+            if (currentTemperatures.length === 0) {
+                container.innerHTML = '<p style="color: #999; text-align: center;">Δεν βρέθηκαν θερμοκρασίες.</p>';
+                return;
+            }
+
+            let html = '<table class="records-table"><thead><tr>';
+            html += '<th>Ημερομηνία</th><th>Ώρα</th><th>Εξοπλισμός</th><th>Θερμοκρασία</th><th>Κατάσταση</th>';
+            html += '</tr></thead><tbody>';
+
+            currentTemperatures.slice(0, 100).forEach(t => {
+                const equipName = t.fridgeName || t.equipmentName || t.equipment || '-';
+                const temp = parseFloat(t.temperature);
+                const minTemp = parseFloat(t.minTemp) || -22;
+                const maxTemp = parseFloat(t.maxTemp) || 4;
+                const isOk = temp >= minTemp && temp <= maxTemp;
+                const statusHtml = isOk
+                    ? '<span style="color: green; font-weight: bold;">ΟΚ</span>'
+                    : '<span style="color: red; font-weight: bold;">ΕΚΤΟΣ ΟΡΙΩΝ</span>';
+
+                html += '<tr>';
+                html += '<td>' + formatDisplayDate(t.date) + '</td>';
+                html += '<td>' + (t.time || '-') + '</td>';
+                html += '<td>' + equipName + '</td>';
+                html += '<td><strong>' + t.temperature + '°C</strong></td>';
+                html += '<td>' + statusHtml + '</td>';
+                html += '</tr>';
+            });
+
+            html += '</tbody></table>';
+            if (currentTemperatures.length > 100) {
+                html += '<p style="color: #666; text-align: center; margin-top: 10px;">Εμφανίζονται οι 100 πρώτες. Κατεβάστε Excel για όλες.</p>';
+            }
+            container.innerHTML = html;
+        }
+
+        // v17: Display Cleanings - SAME as Customer App
+        // Columns: ΗΜΕΡΟΜΗΝΙΑ, ΩΡΑ, ΕΡΓΑΣΙΕΣ, ΚΑΘΑΡΙΣΤΙΚΟ, ΥΠΕΥΘΥΝΟΣ
+        function displayCleanings() {
+            const container = document.getElementById('cleaningsTable');
+            document.getElementById('cleanCount').textContent = currentCleanings.length;
+
+            if (currentCleanings.length === 0) {
+                container.innerHTML = '<p style="color: #999; text-align: center;">Δεν βρέθηκαν καθαρισμοί.</p>';
+                return;
+            }
+
+            let html = '<table class="records-table"><thead><tr>';
+            html += '<th>Ημερομηνία</th><th>Ώρα</th><th>Εργασίες</th><th>Καθαριστικό</th><th>Υπεύθυνος</th>';
+            html += '</tr></thead><tbody>';
+
+            currentCleanings.slice(0, 100).forEach(c => {
+                // v17: Extract field_ keys that have '✓' value (FIXED!)
+                const tasks = [];
+                const products = [];
+                let responsible = c.responsible || '-';
+
+                Object.keys(c).forEach(key => {
+                    if (key.startsWith('field_') && !key.includes('_product') && !key.includes('_method') && !key.includes('_frequency') && !key.includes('_responsible')) {
+                        // Check if it's checked (value is '✓' or truthy)
+                        if (c[key] === '✓' || c[key] === true || c[key] === 'true') {
+                            // Convert field_πάγκος to Πάγκος
+                            const taskName = key.replace('field_', '')
+                                .split('_')
+                                .map(w => w.charAt(0).toUpperCase() + w.slice(1))
+                                .join(' ');
+                            tasks.push(taskName);
+
+                            // Get product for this field
+                            const productKey = key + '_product';
+                            if (c[productKey]) {
+                                products.push(c[productKey]);
+                            }
+
+                            // Get responsible for this field (use first one found)
+                            const respKey = key + '_responsible';
+                            if (c[respKey] && responsible === '-') {
+                                responsible = c[respKey];
+                            }
+                        }
+                    }
+                });
+
+                const tasksText = tasks.length > 0 ? tasks.join(', ') : 'Καθαρισμός';
+                const productsText = products.length > 0 ? [...new Set(products)].join(', ') : '-';
+
+                html += '<tr>';
+                html += '<td>' + formatDisplayDate(c.date) + '</td>';
+                html += '<td>' + (c.time || '-') + '</td>';
+                html += '<td>' + tasksText + '</td>';
+                html += '<td>' + productsText + '</td>';
+                html += '<td>' + responsible + '</td>';
+                html += '</tr>';
+            });
+
+            html += '</tbody></table>';
+            if (currentCleanings.length > 100) {
+                html += '<p style="color: #666; text-align: center; margin-top: 10px;">Εμφανίζονται οι 100 πρώτες. Κατεβάστε Excel για όλες.</p>';
+            }
+            container.innerHTML = html;
+        }
+
+        // Helper function to format date as DD/MM/YYYY
+        function formatDisplayDate(dateStr) {
+            if (!dateStr) return '-';
+            const parts = dateStr.split('-');
+            if (parts.length === 3) {
+                return parts[2] + '/' + parts[1] + '/' + parts[0];
+            }
+            return dateStr;
+        }
+
+        // v17: Excel Download Functions - SAME FORMAT as Customer App
+        function downloadTemperaturesExcel() {
+            if (currentTemperatures.length === 0) {
+                alert('⚠️ Δεν υπάρχουν θερμοκρασίες για λήψη!');
+                return;
+            }
+            if (typeof XLSX === 'undefined') {
+                alert('❌ Η βιβλιοθήκη Excel δεν φορτώθηκε. Κάντε refresh (Ctrl+Shift+R).');
+                return;
+            }
+
+            const businessName = currentRecordsCustomer.companyName;
+            const dateFrom = document.getElementById('recordsDateFrom').value;
+            const dateTo = document.getElementById('recordsDateTo').value;
+
+            // Create data with SAME columns as Customer App
+            const excelData = currentTemperatures.map(t => {
+                const equipName = t.fridgeName || t.equipmentName || t.equipment || '-';
+                const temp = parseFloat(t.temperature);
+                const minTemp = parseFloat(t.minTemp) || -22;
+                const maxTemp = parseFloat(t.maxTemp) || 4;
+                const isOk = temp >= minTemp && temp <= maxTemp;
+
+                return {
+                    'ΗΜΕΡΟΜΗΝΙΑ': formatDisplayDate(t.date),
+                    'ΩΡΑ': t.time || '-',
+                    'ΕΞΟΠΛΙΣΜΟΣ': equipName,
+                    'ΘΕΡΜΟΚΡΑΣΙΑ': t.temperature + '°C',
+                    'ΚΑΤΑΣΤΑΣΗ': isOk ? 'ΟΚ' : 'ΕΚΤΟΣ ΟΡΙΩΝ'
+                };
+            });
+
+            // Create workbook with header info
+            const ws = XLSX.utils.aoa_to_sheet([
+                ['HYGIENE PRO - Αρχείο Θερμοκρασιών'],
+                ['Επιχείρηση: ' + businessName],
+                ['Περίοδος: ' + formatDisplayDate(dateFrom) + ' - ' + formatDisplayDate(dateTo)],
+                ['Συνολικές Εγγραφές: ' + excelData.length],
+                [],
+                ['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΕΞΟΠΛΙΣΜΟΣ', 'ΘΕΡΜΟΚΡΑΣΙΑ', 'ΚΑΤΑΣΤΑΣΗ']
+            ]);
+            XLSX.utils.sheet_add_json(ws, excelData, { skipHeader: true, origin: 'A7' });
+
+            // ✅ v20: Αυτόματο πλάτος στηλών
+            ws['!cols'] = autoFitCols(['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΕΞΟΠΛΙΣΜΟΣ', 'ΘΕΡΜΟΚΡΑΣΙΑ', 'ΚΑΤΑΣΤΑΣΗ'], excelData);
+
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'Θερμοκρασίες');
+
+            const safeName = businessName.replace(/[^a-zA-Zα-ωΑ-Ω0-9]/g, '_');
+            XLSX.writeFile(wb, safeName + '_Θερμοκρασίες_' + dateFrom + '_' + dateTo + '.xlsx');
+        }
+
+        function downloadCleaningsExcel() {
+            if (currentCleanings.length === 0) {
+                alert('⚠️ Δεν υπάρχουν καθαρισμοί για λήψη!');
+                return;
+            }
+            if (typeof XLSX === 'undefined') {
+                alert('❌ Η βιβλιοθήκη Excel δεν φορτώθηκε.');
+                return;
+            }
+
+            const businessName = currentRecordsCustomer.companyName;
+            const dateFrom = document.getElementById('recordsDateFrom').value;
+            const dateTo = document.getElementById('recordsDateTo').value;
+
+            // Create data with SAME columns as Customer App
+            const excelData = currentCleanings.map(c => {
+                // Extract field_ keys that have '✓' value
+                const tasks = [];
+                const products = [];
+                let responsible = c.responsible || '-';
+
+                Object.keys(c).forEach(key => {
+                    if (key.startsWith('field_') && !key.includes('_product') && !key.includes('_method') && !key.includes('_frequency') && !key.includes('_responsible')) {
+                        if (c[key] === '✓' || c[key] === true || c[key] === 'true') {
+                            const taskName = key.replace('field_', '')
+                                .split('_')
+                                .map(w => w.charAt(0).toUpperCase() + w.slice(1))
+                                .join(' ');
+                            tasks.push(taskName);
+
+                            const productKey = key + '_product';
+                            if (c[productKey]) {
+                                products.push(c[productKey]);
+                            }
+
+                            const respKey = key + '_responsible';
+                            if (c[respKey] && responsible === '-') {
+                                responsible = c[respKey];
+                            }
+                        }
+                    }
+                });
+
+                return {
+                    'ΗΜΕΡΟΜΗΝΙΑ': formatDisplayDate(c.date),
+                    'ΩΡΑ': c.time || '-',
+                    'ΕΡΓΑΣΙΕΣ': tasks.length > 0 ? tasks.join(', ') : 'Καθαρισμός',
+                    'ΚΑΘΑΡΙΣΤΙΚΟ': products.length > 0 ? [...new Set(products)].join(', ') : '-',
+                    'ΥΠΕΥΘΥΝΟΣ': responsible
+                };
+            });
+
+            // Create workbook with header info
+            const ws = XLSX.utils.aoa_to_sheet([
+                ['HYGIENE PRO - Αρχείο Καθαριότητας'],
+                ['Επιχείρηση: ' + businessName],
+                ['Περίοδος: ' + formatDisplayDate(dateFrom) + ' - ' + formatDisplayDate(dateTo)],
+                ['Συνολικές Εγγραφές: ' + excelData.length],
+                [],
+                ['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΕΡΓΑΣΙΕΣ', 'ΚΑΘΑΡΙΣΤΙΚΟ', 'ΥΠΕΥΘΥΝΟΣ']
+            ]);
+            XLSX.utils.sheet_add_json(ws, excelData, { skipHeader: true, origin: 'A7' });
+
+            // ✅ v20: Αυτόματο πλάτος στηλών
+            ws['!cols'] = autoFitCols(['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΕΡΓΑΣΙΕΣ', 'ΚΑΘΑΡΙΣΤΙΚΟ', 'ΥΠΕΥΘΥΝΟΣ'], excelData);
+
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'Καθαριότητα');
+
+            const safeName = businessName.replace(/[^a-zA-Zα-ωΑ-Ω0-9]/g, '_');
+            XLSX.writeFile(wb, safeName + '_Καθαριότητα_' + dateFrom + '_' + dateTo + '.xlsx');
+        }
+
+        function downloadAllRecordsExcel() {
+            if (currentTemperatures.length === 0 && currentCleanings.length === 0) {
+                alert('⚠️ Δεν υπάρχουν δεδομένα για λήψη!');
+                return;
+            }
+            if (typeof XLSX === 'undefined') {
+                alert('❌ Η βιβλιοθήκη Excel δεν φορτώθηκε.');
+                return;
+            }
+
+            const businessName = currentRecordsCustomer.companyName;
+            const dateFrom = document.getElementById('recordsDateFrom').value;
+            const dateTo = document.getElementById('recordsDateTo').value;
+
+            const wb = XLSX.utils.book_new();
+
+            // Temperatures sheet
+            if (currentTemperatures.length > 0) {
+                const tempData = currentTemperatures.map(t => {
+                    const equipName = t.fridgeName || t.equipmentName || t.equipment || '-';
+                    const temp = parseFloat(t.temperature);
+                    const minTemp = parseFloat(t.minTemp) || -22;
+                    const maxTemp = parseFloat(t.maxTemp) || 4;
+                    const isOk = temp >= minTemp && temp <= maxTemp;
+
+                    return {
+                        'ΗΜΕΡΟΜΗΝΙΑ': formatDisplayDate(t.date),
+                        'ΩΡΑ': t.time || '-',
+                        'ΕΞΟΠΛΙΣΜΟΣ': equipName,
+                        'ΘΕΡΜΟΚΡΑΣΙΑ': t.temperature + '°C',
+                        'ΚΑΤΑΣΤΑΣΗ': isOk ? 'ΟΚ' : 'ΕΚΤΟΣ ΟΡΙΩΝ'
+                    };
+                });
+
+                const wsTemp = XLSX.utils.aoa_to_sheet([
+                    ['HYGIENE PRO - Αρχείο Θερμοκρασιών'],
+                    ['Επιχείρηση: ' + businessName],
+                    ['Περίοδος: ' + formatDisplayDate(dateFrom) + ' - ' + formatDisplayDate(dateTo)],
+                    ['Συνολικές Εγγραφές: ' + tempData.length],
+                    [],
+                    ['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΕΞΟΠΛΙΣΜΟΣ', 'ΘΕΡΜΟΚΡΑΣΙΑ', 'ΚΑΤΑΣΤΑΣΗ']
+                ]);
+                XLSX.utils.sheet_add_json(wsTemp, tempData, { skipHeader: true, origin: 'A7' });
+                wsTemp['!cols'] = autoFitCols(['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΕΞΟΠΛΙΣΜΟΣ', 'ΘΕΡΜΟΚΡΑΣΙΑ', 'ΚΑΤΑΣΤΑΣΗ'], tempData); // v20 auto-fit
+                XLSX.utils.book_append_sheet(wb, wsTemp, 'Θερμοκρασίες');
+            }
+
+            // Cleanings sheet
+            if (currentCleanings.length > 0) {
+                const cleanData = currentCleanings.map(c => {
+                    const tasks = [];
+                    const products = [];
+                    let responsible = c.responsible || '-';
+
+                    Object.keys(c).forEach(key => {
+                        if (key.startsWith('field_') && !key.includes('_product') && !key.includes('_method') && !key.includes('_frequency') && !key.includes('_responsible')) {
+                            if (c[key] === '✓' || c[key] === true || c[key] === 'true') {
+                                const taskName = key.replace('field_', '')
+                                    .split('_')
+                                    .map(w => w.charAt(0).toUpperCase() + w.slice(1))
+                                    .join(' ');
+                                tasks.push(taskName);
+
+                                const productKey = key + '_product';
+                                if (c[productKey]) products.push(c[productKey]);
+
+                                const respKey = key + '_responsible';
+                                if (c[respKey] && responsible === '-') responsible = c[respKey];
+                            }
+                        }
+                    });
+
+                    return {
+                        'ΗΜΕΡΟΜΗΝΙΑ': formatDisplayDate(c.date),
+                        'ΩΡΑ': c.time || '-',
+                        'ΕΡΓΑΣΙΕΣ': tasks.length > 0 ? tasks.join(', ') : 'Καθαρισμός',
+                        'ΚΑΘΑΡΙΣΤΙΚΟ': products.length > 0 ? [...new Set(products)].join(', ') : '-',
+                        'ΥΠΕΥΘΥΝΟΣ': responsible
+                    };
+                });
+
+                const wsClean = XLSX.utils.aoa_to_sheet([
+                    ['HYGIENE PRO - Αρχείο Καθαριότητας'],
+                    ['Επιχείρηση: ' + businessName],
+                    ['Περίοδος: ' + formatDisplayDate(dateFrom) + ' - ' + formatDisplayDate(dateTo)],
+                    ['Συνολικές Εγγραφές: ' + cleanData.length],
+                    [],
+                    ['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΕΡΓΑΣΙΕΣ', 'ΚΑΘΑΡΙΣΤΙΚΟ', 'ΥΠΕΥΘΥΝΟΣ']
+                ]);
+                XLSX.utils.sheet_add_json(wsClean, cleanData, { skipHeader: true, origin: 'A7' });
+                wsClean['!cols'] = autoFitCols(['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΕΡΓΑΣΙΕΣ', 'ΚΑΘΑΡΙΣΤΙΚΟ', 'ΥΠΕΥΘΥΝΟΣ'], cleanData); // v20 auto-fit
+                XLSX.utils.book_append_sheet(wb, wsClean, 'Καθαριότητα');
+            }
+
+            const safeName = businessName.replace(/[^a-zA-Zα-ωΑ-Ω0-9]/g, '_');
+            XLSX.writeFile(wb, safeName + '_ΟΛΑ_' + dateFrom + '_' + dateTo + '.xlsx');
+        }
+        // =============================================
+
+        // =============================================
+        // 📦 v18: BACKUPS (ΑΡΧΕΙΟ 2 ΕΤΩΝ - ΕΦΕΤ)
+        // Live store_data (6 μήνες) + backups collection (18 μήνες) = 24 μήνες
+        // =============================================
+        let currentBackupsCustomer = null;
+        let currentBackupsList = [];
+
+        // ✅ v18: Αποσυμπίεση εγγράφου Firebase ({compressed:true, data} → αντικείμενο)
+        function decompressStoreDoc(raw) {
+            if (raw && raw.compressed === true && raw.data) {
+                try {
+                    const decompressed = LZString.decompressFromUTF16(raw.data);
+                    if (decompressed) return JSON.parse(decompressed);
+                } catch (e) {
+                    console.error('Decompress error:', e);
+                }
+            }
+            return raw || {};
+        }
+
+        // ✅ v20: Αυτόματο πλάτος στηλών Excel - μετράει το μεγαλύτερο κείμενο κάθε στήλης
+        // ώστε όλα να φαίνονται χωρίς να χρειάζεται να μεγαλώνεις τις στήλες με το χέρι
+        function autoFitCols(headers, rows) {
+            return headers.map(function(h, i) {
+                var max = String(h).length;
+                rows.forEach(function(r) {
+                    var keys = Object.keys(r);
+                    var v = r[keys[i]];
+                    var len = (v === null || v === undefined) ? 0 : String(v).length;
+                    if (len > max) max = len;
+                });
+                return { wch: Math.min(Math.max(max + 2, 10), 60) };
+            });
+        }
+
+        // ✅ v21: «Ταυτότητα» εγγραφής (ίδια με Customer App v10.3.18)
+        //  θερμοκρασία = μέρα + ώρα + ψυγείο | καθαριότητα = μέρα + ώρα | C3/απεντόμωση = id
+        function recordDedupKey(type, r) {
+            if (!r) return null;
+            if (type === 'temperatures') {
+                const eq = (r.equipmentId !== undefined && r.equipmentId !== null) ? r.equipmentId : (r.equipmentName || '');
+                return (r.date || '') + '|' + (r.time || '') + '|' + eq;
+            }
+            if (type === 'cleaning') return (r.date || '') + '|' + (r.time || '');
+            return null;
+        }
+
+        // ✅ v21: Ενώνει λίστες κρατώντας την ΠΡΩΤΗ εμφάνιση - ποτέ δύο γραμμές για ίδια μέρα/ώρα/ψυγείο
+        function mergeKeepFirst(type, ...lists) {
+            const seen = new Set();
+            const out = [];
+            lists.forEach(list => (list || []).forEach(r => {
+                if (!r) return;
+                let k = recordDedupKey(type, r);
+                if (k === null) k = (r.id !== undefined && r.id !== null) ? 'id:' + String(r.id) : null;
+                if (k !== null) {
+                    if (seen.has(k)) return;
+                    seen.add(k);
+                }
+                out.push(r);
+            }));
+            return out;
+        }
+
+        function getStoreDataId(customer) {
+            return 'customer_' + String(customer.phone || '').replace(/\D/g, '');
+        }
+
+        function formatBackupMonth(ym) {
+            const names = ['Ιανουάριος','Φεβρουάριος','Μάρτιος','Απρίλιος','Μάιος','Ιούνιος','Ιούλιος','Αύγουστος','Σεπτέμβριος','Οκτώβριος','Νοέμβριος','Δεκέμβριος'];
+            if (!ym || ym.length !== 7) return ym || '-';
+            const m = parseInt(ym.substring(5, 7), 10);
+            return (names[m - 1] || ym) + ' ' + ym.substring(0, 4);
+        }
+
+        function openBackupsModal(customerId) {
+            resetSendPanel(); // v22
+            const customer = allCustomers.find(c => c.id === customerId);
+            if (!customer) return;
+            if (!db) { alert('❌ Firebase δεν είναι συνδεδεμένο!'); return; }
+
+            currentBackupsCustomer = customer;
+            currentBackupsList = [];
+            document.getElementById('backupsCustomerInfo').textContent = customer.companyName + ' (' + customer.phone + ')';
+            document.getElementById('backupsModal').classList.add('show');
+            document.getElementById('backupsLoading').style.display = 'block';
+            document.getElementById('backupsContent').innerHTML = '';
+
+            const storeDataId = getStoreDataId(customer);
+            db.collection('backups').where('customerDocId', '==', storeDataId).get().then(snapshot => {
+                document.getElementById('backupsLoading').style.display = 'none';
+                const list = [];
+                snapshot.forEach(doc => {
+                    const d = doc.data();
+                    list.push({ yearMonth: d.yearMonth || '', recordCount: d.recordCount || 0, compressedSize: d.compressedSize || 0 });
+                });
+                list.sort((a, b) => b.yearMonth.localeCompare(a.yearMonth));
+                currentBackupsList = list;
+
+                if (list.length === 0) {
+                    document.getElementById('backupsContent').innerHTML =
+                        '<p style="color: #666; text-align: center; padding: 25px;">📭 Δεν υπάρχουν ακόμα αρχειοθετημένοι μήνες για αυτόν τον πελάτη.<br><br>' +
+                        'Το αρχείο γεμίζει αυτόματα από την εφαρμογή του πελάτη (v10.3.15+): κάθε καταγραφή που περνάει τους 6 μήνες μεταφέρεται εδώ και μένει 2 χρόνια.<br>' +
+                        'Η «ΛΗΨΗ ΟΛΩΝ» πιο κάτω λειτουργεί κανονικά και κατεβάζει τα live δεδομένα (6 μηνών).</p>';
+                    return;
+                }
+
+                let html = '<table class="records-table"><thead><tr>';
+                html += '<th>Μήνας</th><th style="text-align:center;">Εγγραφές</th><th style="text-align:center;">Μέγεθος</th><th style="text-align:center;">Ενέργεια</th>';
+                html += '</tr></thead><tbody>';
+                list.forEach(b => {
+                    html += '<tr>';
+                    html += '<td><strong>' + formatBackupMonth(b.yearMonth) + '</strong> <span style="color:#999;font-size:11px;">(' + b.yearMonth + ')</span></td>';
+                    html += '<td style="text-align:center;">' + b.recordCount + '</td>';
+                    html += '<td style="text-align:center;">' + (b.compressedSize ? (b.compressedSize/1024).toFixed(0) + ' KB' : '-') + '</td>';
+                    html += '<td style="text-align:center;"><button class="btn btn-download-excel" onclick="downloadBackupMonth(\'' + b.yearMonth + '\')" style="padding:6px 14px;">📥 Excel</button></td>';
+                    html += '</tr>';
+                });
+                html += '</tbody></table>';
+                document.getElementById('backupsContent').innerHTML = html;
+            }).catch(e => {
+                document.getElementById('backupsLoading').style.display = 'none';
+                document.getElementById('backupsContent').innerHTML = '<p style="color:#ef4444;text-align:center;">❌ Σφάλμα: ' + e.message + '</p>';
+            });
+        }
+
+        function closeBackupsModal() {
+            resetSendPanel(); // v22
+            document.getElementById('backupsModal').classList.remove('show');
+            currentBackupsCustomer = null;
+            currentBackupsList = [];
+        }
+
+        // Merge arrays με unique IDs (ποτέ διπλές εγγραφές)
+        function mergeBackupRecords(a, b) {
+            const idSet = new Set();
+            const merged = [];
+            (a || []).forEach(r => { const k = r.id || JSON.stringify(r); if (!idSet.has(k)) { idSet.add(k); merged.push(r); } });
+            (b || []).forEach(r => { const k = r.id || JSON.stringify(r); if (!idSet.has(k)) { idSet.add(k); merged.push(r); } });
+            return merged;
+        }
+
+        // 📥 Λήψη ΕΝΟΣ αρχειοθετημένου μήνα σε Excel
+        function downloadBackupMonth(yearMonth) {
+            if (!currentBackupsCustomer || !db) return;
+            if (typeof XLSX === 'undefined' || typeof LZString === 'undefined') {
+                alert('❌ Βιβλιοθήκες δεν φορτώθηκαν. Κάντε refresh (Ctrl+Shift+R).');
+                return;
+            }
+            const storeDataId = getStoreDataId(currentBackupsCustomer);
+            db.collection('backups').doc(storeDataId + '_' + yearMonth).get().then(doc => {
+                if (!doc.exists) { alert('⚠️ Δεν βρέθηκε το αρχείο του μήνα ' + yearMonth); return; }
+                const data = decompressStoreDoc(doc.data());
+                // ✅ v21: χωρίς διπλά
+                ['temperatures', 'cleaning', 'c3Records', 'pestControl'].forEach(t => { data[t] = mergeKeepFirst(t, data[t]); });
+                buildBackupExcel(data, currentBackupsCustomer.companyName, formatBackupMonth(yearMonth), 'ΑΡΧΕΙΟ_' + yearMonth);
+            }).catch(e => alert('❌ Σφάλμα: ' + e.message));
+        }
+
+        // 📥 ΛΗΨΗ ΟΛΩΝ: Live store_data (6 μήνες) + ΟΛΑ τα backups (18 μήνες) = 2 ΕΤΗ σε ΕΝΑ Excel
+
+        // ✅ v21/v22: Όλες οι καταγραφές 2 ετών - πρώτα το αρχείο (οι ΑΡΧΙΚΕΣ εγγραφές), μετά τα live - διπλά ΔΕΝ μπαίνουν
+        async function collectAllBackupRecords(storeDataId) {
+            const types = ['temperatures', 'cleaning', 'c3Records', 'pestControl'];
+
+            // 1. Αρχειοθετημένα (backups) - με σειρά μήνα
+            const snapshot = await db.collection('backups').where('customerDocId', '==', storeDataId).get();
+            const months = [];
+            snapshot.forEach(doc => { const d = doc.data(); months.push({ ym: d.yearMonth || '', data: decompressStoreDoc(d) }); });
+            months.sort((a, b) => a.ym.localeCompare(b.ym));
+
+            // 2. Live δεδομένα (store_data)
+            const liveDoc = await db.collection('store_data').doc(storeDataId).get();
+            const live = liveDoc.exists ? decompressStoreDoc(liveDoc.data()) : {};
+
+            const all = {};
+            types.forEach(t => { all[t] = mergeKeepFirst(t, ...months.map(m => m.data[t]), live[t]); });
+            return all;
+        }
+
+        async function downloadAllBackups() {
+            if (!currentBackupsCustomer || !db) return;
+            if (typeof XLSX === 'undefined' || typeof LZString === 'undefined') {
+                alert('❌ Βιβλιοθήκες δεν φορτώθηκαν. Κάντε refresh (Ctrl+Shift+R).');
+                return;
+            }
+            const storeDataId = getStoreDataId(currentBackupsCustomer);
+            document.getElementById('backupsLoading').style.display = 'block';
+            try {
+                const all = await collectAllBackupRecords(storeDataId); // v22: κοινή συνάρτηση με την 📤 ΑΠΟΣΤΟΛΗ
+
+                document.getElementById('backupsLoading').style.display = 'none';
+
+                const total = all.temperatures.length + all.cleaning.length + all.c3Records.length + all.pestControl.length;
+                if (total === 0) { alert('⚠️ Δεν βρέθηκαν καταγραφές για αυτόν τον πελάτη!'); return; }
+
+                buildBackupExcel(all, currentBackupsCustomer.companyName, 'Πλήρες Αρχείο 2 Ετών', 'ΟΛΑ_2_ΕΤΗ');
+            } catch (e) {
+                document.getElementById('backupsLoading').style.display = 'none';
+                alert('❌ Σφάλμα: ' + e.message);
+            }
+        }
+
+        // Χτίζει Excel με φύλλα: Θερμοκρασίες, Καθαριότητα, C3, Απεντομώσεις
+        function buildBackupExcel(data, businessName, periodLabel, fileTag, returnOnly) {
+            const wb = XLSX.utils.book_new();
+            let added = false;
+
+            const temps = (data.temperatures || []).slice().sort((a,b) => ((a.date||'')+(a.time||'')).localeCompare((b.date||'')+(b.time||'')));
+            if (temps.length > 0) {
+                const rows = temps.map(t => {
+                    const temp = parseFloat(t.temperature);
+                    const minT = parseFloat(t.minTemp) || -22;
+                    const maxT = parseFloat(t.maxTemp) || 4;
+                    return {
+                        'ΗΜΕΡΟΜΗΝΙΑ': formatDisplayDate(t.date), 'ΩΡΑ': t.time || '-',
+                        'ΕΞΟΠΛΙΣΜΟΣ': t.fridgeName || t.equipmentName || t.equipment || '-',
+                        'ΘΕΡΜΟΚΡΑΣΙΑ': t.temperature + '°C',
+                        'ΚΑΤΑΣΤΑΣΗ': (temp >= minT && temp <= maxT) ? 'ΟΚ' : 'ΕΚΤΟΣ ΟΡΙΩΝ'
+                    };
+                });
+                const ws = XLSX.utils.aoa_to_sheet([
+                    ['HYGIENE PRO - Αρχείο Θερμοκρασιών'], ['Επιχείρηση: ' + businessName],
+                    ['Περίοδος: ' + periodLabel], ['Συνολικές Εγγραφές: ' + rows.length], [],
+                    ['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΕΞΟΠΛΙΣΜΟΣ', 'ΘΕΡΜΟΚΡΑΣΙΑ', 'ΚΑΤΑΣΤΑΣΗ']
+                ]);
+                XLSX.utils.sheet_add_json(ws, rows, { skipHeader: true, origin: 'A7' });
+                ws['!cols'] = autoFitCols(['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΕΞΟΠΛΙΣΜΟΣ', 'ΘΕΡΜΟΚΡΑΣΙΑ', 'ΚΑΤΑΣΤΑΣΗ'], rows); // v20 auto-fit
+                XLSX.utils.book_append_sheet(wb, ws, 'Θερμοκρασίες');
+                added = true;
+            }
+
+            const cleans = (data.cleaning || []).slice().sort((a,b) => ((a.date||'')+(a.time||'')).localeCompare((b.date||'')+(b.time||'')));
+            if (cleans.length > 0) {
+                const rows = cleans.map(c => {
+                    const tasks = []; const products = []; let responsible = c.responsible || '-';
+                    Object.keys(c).forEach(key => {
+                        if (key.indexOf('field_') === 0 && key.indexOf('_product') === -1 && key.indexOf('_method') === -1 && key.indexOf('_frequency') === -1 && key.indexOf('_responsible') === -1) {
+                            if (c[key] === '✓' || c[key] === true || c[key] === 'true') {
+                                tasks.push(key.replace('field_', '').split('_').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' '));
+                                if (c[key + '_product']) products.push(c[key + '_product']);
+                                if (c[key + '_responsible'] && responsible === '-') responsible = c[key + '_responsible'];
+                            }
+                        }
+                    });
+                    return {
+                        'ΗΜΕΡΟΜΗΝΙΑ': formatDisplayDate(c.date), 'ΩΡΑ': c.time || '-',
+                        'ΕΡΓΑΣΙΕΣ': tasks.length > 0 ? tasks.join(', ') : 'Καθαρισμός',
+                        'ΚΑΘΑΡΙΣΤΙΚΟ': products.length > 0 ? Array.from(new Set(products)).join(', ') : '-',
+                        'ΥΠΕΥΘΥΝΟΣ': responsible
+                    };
+                });
+                const ws = XLSX.utils.aoa_to_sheet([
+                    ['HYGIENE PRO - Αρχείο Καθαριότητας'], ['Επιχείρηση: ' + businessName],
+                    ['Περίοδος: ' + periodLabel], ['Συνολικές Εγγραφές: ' + rows.length], [],
+                    ['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΕΡΓΑΣΙΕΣ', 'ΚΑΘΑΡΙΣΤΙΚΟ', 'ΥΠΕΥΘΥΝΟΣ']
+                ]);
+                XLSX.utils.sheet_add_json(ws, rows, { skipHeader: true, origin: 'A7' });
+                ws['!cols'] = autoFitCols(['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΕΡΓΑΣΙΕΣ', 'ΚΑΘΑΡΙΣΤΙΚΟ', 'ΥΠΕΥΘΥΝΟΣ'], rows); // v20 auto-fit
+                XLSX.utils.book_append_sheet(wb, ws, 'Καθαριότητα');
+                added = true;
+            }
+
+            const c3 = (data.c3Records || []).slice().sort((a,b) => ((a.date||'')+(a.time||'')).localeCompare((b.date||'')+(b.time||'')));
+            if (c3.length > 0) {
+                const rows = c3.map(r => ({
+                    'ΗΜΕΡΟΜΗΝΙΑ': formatDisplayDate(r.date), 'ΩΡΑ': r.time || '-', 'ΤΥΠΟΣ': r.type || '-',
+                    'ΠΟΣΟΤΗΤΑ (kg)': r.quantity != null ? r.quantity : '-', 'ΔΙΑΘΕΣΗ': r.disposal || '-', 'ΣΗΜΕΙΩΣΕΙΣ': r.notes || ''
+                }));
+                const ws = XLSX.utils.aoa_to_sheet([
+                    ['HYGIENE PRO - Υποπροϊόντα C3'], ['Επιχείρηση: ' + businessName],
+                    ['Περίοδος: ' + periodLabel], ['Συνολικές Εγγραφές: ' + rows.length], [],
+                    ['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΤΥΠΟΣ', 'ΠΟΣΟΤΗΤΑ (kg)', 'ΔΙΑΘΕΣΗ', 'ΣΗΜΕΙΩΣΕΙΣ']
+                ]);
+                XLSX.utils.sheet_add_json(ws, rows, { skipHeader: true, origin: 'A7' });
+                ws['!cols'] = autoFitCols(['ΗΜΕΡΟΜΗΝΙΑ', 'ΩΡΑ', 'ΤΥΠΟΣ', 'ΠΟΣΟΤΗΤΑ (kg)', 'ΔΙΑΘΕΣΗ', 'ΣΗΜΕΙΩΣΕΙΣ'], rows); // v20 auto-fit
+                XLSX.utils.book_append_sheet(wb, ws, 'C3');
+                added = true;
+            }
+
+            const pests = (data.pestControl || []).slice().sort((a,b) => (a.date||'').localeCompare(b.date||''));
+            if (pests.length > 0) {
+                const rows = pests.map(p => ({
+                    'ΗΜΕΡΟΜΗΝΙΑ': formatDisplayDate(p.date), 'ΤΥΠΟΣ': p.type || '-', 'ΕΤΑΙΡΕΙΑ': p.company || '-'
+                }));
+                const ws = XLSX.utils.aoa_to_sheet([
+                    ['HYGIENE PRO - Απεντομώσεις/Μυοκτονίες'], ['Επιχείρηση: ' + businessName],
+                    ['Περίοδος: ' + periodLabel], ['Συνολικές Εγγραφές: ' + rows.length], [],
+                    ['ΗΜΕΡΟΜΗΝΙΑ', 'ΤΥΠΟΣ', 'ΕΤΑΙΡΕΙΑ']
+                ]);
+                XLSX.utils.sheet_add_json(ws, rows, { skipHeader: true, origin: 'A7' });
+                ws['!cols'] = autoFitCols(['ΗΜΕΡΟΜΗΝΙΑ', 'ΤΥΠΟΣ', 'ΕΤΑΙΡΕΙΑ'], rows); // v20 auto-fit
+                XLSX.utils.book_append_sheet(wb, ws, 'Απεντομώσεις');
+                added = true;
+            }
+
+            if (!added) { alert('⚠️ Δεν υπάρχουν εγγραφές για λήψη!'); return returnOnly ? null : undefined; }
+
+            const safeName = businessName.replace(/[^a-zA-Zα-ωΑ-Ωά-ώΆ-Ώ0-9]/g, '_');
+            if (returnOnly) return { wb, fileName: safeName + '_' + fileTag + '.xlsx' }; // v22: για 📤 ΑΠΟΣΤΟΛΗ
+            XLSX.writeFile(wb, safeName + '_' + fileTag + '.xlsx');
+        }
+        // =============================================
+
+        // Stats & Dashboard
+        function calculateStats(customers) {
+            const today = new Date(); today.setHours(0,0,0,0);
+            let total = customers.length, active = 0, expiring = 0, expired = 0, lifetime = 0, demoCount = 0, totalRevenue = 0, monthlyRevenue = 0, totalStores = 0;
+            const monthlyValue = { 'demo': 0, 'monthly': 30, 'quarterly': 50/3, 'biannual': 90/6, 'annual': 160/12, 'lifetime': 0 };
+
+            customers.forEach(customer => {
+                const expiry = new Date(customer.expiryDate); expiry.setHours(0,0,0,0);
+                const daysLeft = Math.ceil((expiry - today) / (1000 * 60 * 60 * 24));
+                const storeCount = customer.storeCount || 1;
+                totalStores += storeCount;
+                if (customer.isDemo === true) demoCount++;
+                const customerRevenue = customer.finalPrice !== undefined ? customer.finalPrice : (packagePricing[customer.package] || 0) * storeCount;
+
+                if (customer.package === 'lifetime') { lifetime++; active++; totalRevenue += customerRevenue; }
+                else if (daysLeft < 0) { expired++; totalRevenue += customerRevenue; }
+                else { active++; if (daysLeft <= 7) expiring++; totalRevenue += customerRevenue; monthlyRevenue += (monthlyValue[customer.package] || 0) * storeCount; }
+            });
+            return { total, active, expiring, expired, lifetime, demoCount, totalRevenue, monthlyRevenue, totalStores };
+        }
+
+        function updateDashboard() {
+            const stats = calculateStats(allCustomers);
+            document.getElementById('totalCustomers').textContent = stats.total;
+            document.getElementById('activeCustomers').textContent = stats.active;
+            document.getElementById('expiringCustomers').textContent = stats.expiring;
+            document.getElementById('expiredCustomers').textContent = stats.expired;
+            document.getElementById('lifetimeCustomers').textContent = stats.lifetime;
+            document.getElementById('demoCustomers').textContent = stats.demoCount;
+            document.getElementById('totalRevenue').textContent = '€' + stats.totalRevenue.toFixed(0);
+            document.getElementById('monthlyRevenue').textContent = '€' + stats.monthlyRevenue.toFixed(2);
+            document.getElementById('totalStores').textContent = stats.totalStores;
+        }
+
+        function showNotifications() {
+            const stats = calculateStats(allCustomers);
+            const area = document.getElementById('notificationsArea');
+            area.innerHTML = '';
+            if (stats.expiring > 0) area.innerHTML += '<div class="notification"><strong>🔔</strong> ' + stats.expiring + ' πελάτες λήγουν σε 7 ημέρες!</div>';
+            if (stats.expired > 0) area.innerHTML += '<div class="notification error"><strong>⚠️</strong> ' + stats.expired + ' έχουν ληγμένη άδεια!</div>';
+        }
+
+        function getCustomerStatus(customer) {
+            if (customer.suspended === true) return { text: '⏸️ Αναστολή', class: 'status-suspended', statusValue: 'suspended', daysLeft: -999 };
+            const today = new Date(); today.setHours(0,0,0,0);
+            const expiry = new Date(customer.expiryDate); expiry.setHours(0,0,0,0);
+            const daysLeft = Math.ceil((expiry - today) / (1000 * 60 * 60 * 24));
+            if (customer.package === 'lifetime') return { text: 'Lifetime', class: 'status-lifetime', statusValue: 'lifetime', daysLeft: 999999 };
+            if (daysLeft < 0) return { text: 'Έληξε (' + Math.abs(daysLeft) + 'μ)', class: 'status-expired', statusValue: 'expired', daysLeft };
+            if (daysLeft <= 7) return { text: 'Λήγει ' + daysLeft + 'μ', class: 'status-expiring', statusValue: 'expiring', daysLeft };
+            return { text: 'Ενεργό (' + daysLeft + 'μ)', class: 'status-active', statusValue: 'active', daysLeft };
+        }
+
+        // Display customers
+        function displayCustomers(customers = null) {
+            const customersToDisplay = customers || allCustomers;
+            const tbody = document.getElementById('customersTableBody');
+            if (customersToDisplay.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="8"><div class="empty-state"><div class="icon">📭</div><h3>Δεν υπάρχουν πελάτες</h3></div></td></tr>';
+                return;
+            }
+            tbody.innerHTML = customersToDisplay.map(customer => {
+                const status = getCustomerStatus(customer);
+                const storeCount = customer.storeCount || 1;
+                const discountPercent = customer.discountPercent || 0;
+                const storesBadge = storeCount > 1 ? '<span style="background:#667eea;color:white;padding:2px 6px;border-radius:8px;font-size:10px;margin-left:5px;">' + storeCount + '🏪</span>' : '';
+                const discountBadge = discountPercent > 0 ? '<span style="background:#10b981;color:white;padding:2px 6px;border-radius:8px;font-size:10px;margin-left:3px;">-' + discountPercent + '%</span>' : '';
+                const demoBadge = customer.isDemo === true ? '<span class="demo-badge">DEMO</span>' : '';
+                const hasEmail = customer.email && customer.email.trim() !== '';
+                return '<tr>' +
+                    '<td style="text-align: center;"><input type="checkbox" class="customer-checkbox" data-id="' + customer.id + '" data-email="' + (customer.email || '') + '" data-name="' + customer.companyName + '" onchange="updateSelectedCount()" ' + (hasEmail ? '' : 'disabled') + '></td>' +
+                    '<td><strong>' + customer.companyName + '</strong>' + demoBadge + storesBadge + (!hasEmail ? '<span style="color:#ef4444;font-size:10px;margin-left:5px;">⚠️</span>' : '') + '</td>' +
+                    '<td>' + customer.phone + '</td>' +
+                    '<td>' + packageNames[customer.package] + discountBadge + '</td>' +
+                    '<td>' + new Date(customer.expiryDate).toLocaleDateString('el-GR') + '</td>' +
+                    '<td><span class="status-badge ' + status.class + '">' + status.text + '</span></td>' +
+                    '<td style="text-align: center;">' + (customer.isDemo === true ? '<span style="color: #8b5cf6; font-weight: bold;">✓</span>' : '-') + '</td>' +
+                    '<td><div class="action-buttons">' +
+                        '<button class="btn btn-copy" onclick="copyLicenseCode(\'' + customer.licenseCode + '\')" title="Αντιγραφή">📋</button>' +
+                        '<button class="btn btn-view" onclick="viewCustomer(' + customer.id + ')" title="Στοιχεία">👁️</button>' +
+                        '<button class="btn btn-edit" onclick="editCustomer(' + customer.id + ')" title="Επεξεργασία">✏️</button>' +
+                        '<button class="btn btn-renew" onclick="renewCustomer(' + customer.id + ')" title="Ανανέωση">🔄</button>' +
+                        '<button class="btn ' + (customer.isDemo ? 'btn-demo' : 'btn-demo-off') + '" onclick="toggleDemo(' + customer.id + ')" title="DEMO">🏷️</button>' +
+                        '<button class="btn btn-records" onclick="openRecordsModal(' + customer.id + ')" title="Καταγραφές">📊</button>' +
+                        '<button class="btn btn-backups" onclick="openBackupsModal(' + customer.id + ')" title="Αρχείο 2 Ετών (Backups)">📦</button>' +
+                        (customer.suspended ? '<button class="btn btn-activate" onclick="activateCustomer(' + customer.id + ')" title="Ενεργοποίηση">▶️</button>' : '<button class="btn btn-suspend" onclick="suspendCustomer(' + customer.id + ')" title="Αναστολή">⏸️</button>') +
+                        '<button class="btn btn-email" onclick="sendLicenseEmail(' + customer.id + ', this)" title="Αποστολή Κωδικού με email">📧</button>' +
+                        '<button class="btn btn-reminder" onclick="sendRenewalEmail(' + customer.id + ', this)" title="Υπενθύμιση Ανανέωσης με email">🔔</button>' +
+                        '<button class="btn btn-print" onclick="printCustomerCRM(' + customer.id + ')" title="Εκτύπωση πελάτη">🖨️</button>' +
+                        '<button class="btn btn-delete" onclick="deleteCustomer(' + customer.id + ')" title="Διαγραφή">🗑️</button>' +
+                    '</div></td>' +
+                '</tr>';
+            }).join('');
+        }
+
+        function copyLicenseCode(code) {
+            navigator.clipboard.writeText(code).then(() => {
+                const alert = document.getElementById('copyAlert');
+                alert.classList.add('show');
+                setTimeout(() => alert.classList.remove('show'), 3000);
+            });
+        }
+
+        // Search & Sort
+        function searchCustomers() {
+            const searchTerm = document.getElementById('searchInput').value.toLowerCase();
+            const statusFilter = document.getElementById('filterStatus').value;
+            const packageFilter = document.getElementById('filterPackage').value;
+            let filtered = allCustomers;
+            if (searchTerm) filtered = filtered.filter(c => c.companyName.toLowerCase().includes(searchTerm) || c.phone.includes(searchTerm));
+            if (statusFilter !== 'all') {
+                if (statusFilter === 'demo') filtered = filtered.filter(c => c.isDemo === true);
+                else filtered = filtered.filter(c => getCustomerStatus(c).statusValue === statusFilter);
+            }
+            if (packageFilter !== 'all') filtered = filtered.filter(c => c.package === packageFilter);
+            displayCustomers(filtered);
+        }
+
+        function sortTable(column) {
+            sortOrder[column] = sortOrder[column] === 'asc' ? 'desc' : 'asc';
+            allCustomers.sort((a, b) => {
+                let valA, valB;
+                if (column === 'status') { valA = getCustomerStatus(a).daysLeft; valB = getCustomerStatus(b).daysLeft; }
+                else if (column === 'expiryDate') { valA = new Date(a.expiryDate); valB = new Date(b.expiryDate); }
+                else { valA = a[column]; valB = b[column]; }
+                if (valA < valB) return sortOrder[column] === 'asc' ? -1 : 1;
+                if (valA > valB) return sortOrder[column] === 'asc' ? 1 : -1;
+                return 0;
+            });
+            displayCustomers();
+        }
+
+        document.getElementById('searchInput').addEventListener('input', searchCustomers);
+        document.getElementById('filterStatus').addEventListener('change', searchCustomers);
+        document.getElementById('filterPackage').addEventListener('change', searchCustomers);
+
+        // View Customer
+        function viewCustomer(customerId) {
+            const customer = allCustomers.find(c => c.id === customerId);
+            if (!customer) return;
+            const status = getCustomerStatus(customer);
+            const storeCount = customer.storeCount || 1;
+            const details = document.getElementById('customerDetails');
+            details.innerHTML = '<div class="detail-item"><div class="label">Επωνυμία</div><div class="value">' + customer.companyName + (customer.isDemo ? ' <span class="demo-badge">DEMO</span>' : '') + '</div></div>' +
+                '<div class="detail-item"><div class="label">Τηλέφωνο</div><div class="value">' + customer.phone + '</div></div>' +
+                (customer.email ? '<div class="detail-item"><div class="label">Email</div><div class="value">' + customer.email + '</div></div>' : '') +
+                '<div class="detail-item"><div class="label">Καταστήματα</div><div class="value">' + storeCount + '</div></div>' +
+                '<div class="detail-item"><div class="label">Πακέτο</div><div class="value">' + packageNames[customer.package] + '</div></div>' +
+                '<div class="detail-item"><div class="label">Λήξη</div><div class="value">' + new Date(customer.expiryDate).toLocaleDateString('el-GR') + '</div></div>' +
+                '<div class="detail-item"><div class="label">Κατάσταση</div><div class="value"><span class="status-badge ' + status.class + '">' + status.text + '</span></div></div>' +
+                '<div class="detail-item"><div class="label">Κωδικός</div><div class="license-code-full">' + customer.licenseCode + '</div><button class="btn btn-copy" onclick="copyLicenseCode(\'' + customer.licenseCode + '\')" style="width:100%;">📋 Αντιγραφή</button></div>';
+            document.getElementById('customerModal').classList.add('show');
+        }
+        function closeCustomerModal() { document.getElementById('customerModal').classList.remove('show'); }
+
+        // Edit Customer
+        function editCustomer(customerId) {
+            const customer = allCustomers.find(c => c.id === customerId);
+            if (!customer) return;
+            document.getElementById('editCustomerId').value = customer.id;
+            document.getElementById('editCompanyName').value = customer.companyName || '';
+            document.getElementById('editPhone').value = customer.phone || '';
+            document.getElementById('editEmail').value = customer.email || '';
+            document.getElementById('editAfm').value = customer.afm || '';
+            document.getElementById('editManager').value = customer.manager || '';
+            document.getElementById('editAddress').value = customer.address || '';
+            document.getElementById('editAddressNumber').value = customer.addressNumber || '';
+            document.getElementById('editCity').value = customer.city || '';
+            document.getElementById('editPostalCode').value = customer.postalCode || '';
+            document.getElementById('editStoreCount').value = customer.storeCount || 1;
+            document.getElementById('editPackage').value = customer.package;
+            document.getElementById('editExpiryDate').value = customer.expiryDate;
+            document.getElementById('editNotes').value = customer.notes || '';
+            document.getElementById('editModal').classList.add('show');
+        }
+        function closeEditModal() { document.getElementById('editModal').classList.remove('show'); document.getElementById('editForm').reset(); }
+
+        // Encryption
+        function encryptData(data, key) {
+            const encoder = new TextEncoder();
+            const dataBytes = encoder.encode(data);
+            const keyBytes = encoder.encode(key);
+            let result = [];
+            for (let i = 0; i < dataBytes.length; i++) result.push(dataBytes[i] ^ keyBytes[i % keyBytes.length]);
+            return result.map(b => b.toString(16).padStart(2, '0')).join('');
+        }
+        function formatLicenseCode(expiry, salt, businessData, pkg, storeCount = 1) {
+            const expiryPart = expiry.substring(5, 7) + expiry.substring(2, 4);
+            const storesPart = storeCount > 1 ? '|stores:' + storeCount : '';
+            const fullData = businessData + '|' + pkg + '|' + expiry + storesPart;
+            const encryptedData = encryptData(fullData, 'HygienePro2025SecretKey!@#');
+            return encryptedData + '-' + expiryPart + '-' + salt;
+        }
+        function generateSalt(length = 10) {
+            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+            let salt = '';
+            for (let i = 0; i < length; i++) salt += chars.charAt(Math.floor(Math.random() * chars.length));
+            return salt;
+        }
+
+        // =============================================
+        // ✅ v21: ΑΥΤΟΜΑΤΗ ΜΕΤΑΦΟΡΑ ΔΕΔΟΜΕΝΩΝ ΣΕ ΑΛΛΑΓΗ ΤΗΛΕΦΩΝΟΥ
+        // Το «κουτί» (store_data) και το αρχείο (backups) έχουν όνομα από το τηλέφωνο.
+        // Αν αλλάξει το τηλέφωνο, η εφαρμογή ψάχνει νέο κουτί → φαίνεται «άδεια» (περίπτωση ΠΟΛΥΧΡΟΝΙΟΥ).
+        // Εδώ: αντιγραφή ΟΛΩΝ στο νέο τηλέφωνο, ένωση χωρίς διπλά. Τα ΠΑΛΙΑ ΜΕΝΟΥΝ ΑΝΕΓΓΙΧΤΑ.
+        // =============================================
+        const MOVE_TYPES = ['temperatures', 'cleaning', 'c3Records', 'pestControl'];
+
+        async function prepareCustomerDataMove(oldPhone, newPhone) {
+            const oldId = 'customer_' + oldPhone;
+            const newId = 'customer_' + newPhone;
+            const [oldDoc, newDoc, oldBk, newBk] = await Promise.all([
+                db.collection('store_data').doc(oldId).get(),
+                db.collection('store_data').doc(newId).get(),
+                db.collection('backups').where('customerDocId', '==', oldId).get(),
+                db.collection('backups').where('customerDocId', '==', newId).get()
+            ]);
+            const oldData = oldDoc.exists ? decompressStoreDoc(oldDoc.data()) : null;
+            const newData = newDoc.exists ? decompressStoreDoc(newDoc.data()) : null;
+            const oldBackups = [];
+            oldBk.forEach(d => { const x = d.data(); oldBackups.push({ ym: x.yearMonth, raw: x }); });
+            const newBackups = {};
+            newBk.forEach(d => { const x = d.data(); newBackups[x.yearMonth] = x; });
+
+            const count = (d) => d ? MOVE_TYPES.reduce((s, t) => s + ((d[t] || []).length), 0) : 0;
+            return {
+                oldId, newId, oldData, newData, oldBackups, newBackups,
+                oldRecords: count(oldData),
+                oldTemps: oldData ? (oldData.temperatures || []).length : 0,
+                oldClean: oldData ? (oldData.cleaning || []).length : 0,
+                newRecords: count(newData),
+                hasData: !!oldData || oldBackups.length > 0
+            };
+        }
+
+        async function executeCustomerDataMove(plan) {
+            const o = plan.oldData || {};
+            const n = plan.newData || {};
+            const pick = (field, isArray) => {
+                const ov = o[field], nv = n[field];
+                if (isArray) return (ov && ov.length) ? ov : (nv || []);
+                return (ov && Object.keys(ov).length) ? ov : (nv || {});
+            };
+            let storeWritten = false, monthsWritten = 0;
+
+            // 1. Κουτί (store_data): ένωση παλιού + νέου (το παλιό κερδίζει σε ίδια μέρα/ώρα/ψυγείο)
+            if (plan.oldData) {
+                const merged = {
+                    businessInfo: pick('businessInfo', false),
+                    equipment: pick('equipment', true),
+                    staff: pick('staff', true),
+                    cleaningSettings: pick('cleaningSettings', false),
+                    lastSync: new Date().toISOString()
+                };
+                MOVE_TYPES.forEach(t => { merged[t] = mergeKeepFirst(t, o[t], n[t]); });
+                const json = JSON.stringify(merged);
+                const compressed = LZString.compressToUTF16(json);
+                const compressedSize = new Blob([compressed]).size;
+                if (compressedSize > 1000000) throw new Error('Το κουτί είναι πολύ μεγάλο (' + Math.round(compressedSize / 1024) + 'KB) - η μεταφορά σταμάτησε');
+                await db.collection('store_data').doc(plan.newId).set({
+                    compressed: true,
+                    data: compressed,
+                    lastSync: new Date().toISOString(),
+                    originalSize: new Blob([json]).size,
+                    compressedSize: compressedSize,
+                    movedFrom: plan.oldId,
+                    movedAt: new Date().toISOString()
+                });
+                storeWritten = true;
+            }
+
+            // 2. Αρχείο (backups): κάθε μήνας στο νέο τηλέφωνο, ένωση με ό,τι υπάρχει ήδη εκεί
+            for (const b of plan.oldBackups) {
+                const oldMonth = decompressStoreDoc(b.raw);
+                const target = plan.newBackups[b.ym] ? decompressStoreDoc(plan.newBackups[b.ym]) : {};
+                const monthData = {};
+                MOVE_TYPES.forEach(t => { monthData[t] = mergeKeepFirst(t, oldMonth[t], target[t]); });
+                const json = JSON.stringify(monthData);
+                const compressed = LZString.compressToUTF16(json);
+                await db.collection('backups').doc(plan.newId + '_' + b.ym).set({
+                    customerDocId: plan.newId,
+                    yearMonth: b.ym,
+                    compressed: true,
+                    data: compressed,
+                    archivedAt: b.raw.archivedAt || new Date().toISOString(),
+                    recordCount: MOVE_TYPES.reduce((s, t) => s + monthData[t].length, 0),
+                    originalSize: new Blob([json]).size,
+                    compressedSize: new Blob([compressed]).size,
+                    movedFrom: plan.oldId
+                });
+                monthsWritten++;
+            }
+
+            // 3. Επιβεβαίωση: ξαναδιαβάζουμε το νέο κουτί
+            if (storeWritten) {
+                const check = await db.collection('store_data').doc(plan.newId).get();
+                const d = check.exists ? decompressStoreDoc(check.data()) : null;
+                const got = d ? MOVE_TYPES.reduce((s, t) => s + (d[t] || []).length, 0) : 0;
+                if (!d || got < plan.oldRecords) throw new Error('Η επιβεβαίωση απέτυχε (' + got + ' από ' + plan.oldRecords + ' εγγραφές)');
+            }
+            return { storeWritten, monthsWritten };
+        }
+        // =============================================
+
+        // Edit Form Submit
+        document.getElementById('editForm').addEventListener('submit', async function(e) {
+            e.preventDefault();
+            const customerId = parseInt(document.getElementById('editCustomerId').value);
+            const companyName = document.getElementById('editCompanyName').value.trim();
+            const phone = document.getElementById('editPhone').value.trim();
+            const email = document.getElementById('editEmail').value.trim();
+            const packageType = document.getElementById('editPackage').value;
+            const expiryDate = document.getElementById('editExpiryDate').value;
+            const storeCount = parseInt(document.getElementById('editStoreCount').value) || 1;
+
+            const salt = generateSalt(10);
+            const licenseCode = formatLicenseCode(expiryDate, salt, companyName + '|' + phone, packageType, storeCount);
+
+            const customers = loadCustomers();
+            const index = customers.findIndex(c => c.id === customerId);
+
+            // ✅ v21: ΑΛΛΑΓΗ ΤΗΛΕΦΩΝΟΥ → μεταφορά κουτιού + αρχείου ΠΡΙΝ την αποθήκευση
+            let moveMessage = '';
+            if (index !== -1) {
+                const oldPhone = String(customers[index].phone || '').replace(/\D/g, '');
+                const newPhone = phone.replace(/\D/g, '');
+                if (oldPhone && newPhone && oldPhone !== newPhone) {
+                    // Ασφάλεια: το νέο τηλέφωνο δεν πρέπει να ανήκει σε ΑΛΛΟΝ πελάτη
+                    const owner = customers.find(c => c.id !== customerId && String(c.phone || '').replace(/\D/g, '') === newPhone);
+                    if (owner) {
+                        alert('❌ Το τηλέφωνο ' + newPhone + ' ανήκει ήδη στον πελάτη:\n' + owner.companyName + '\n\nΗ αλλαγή ΔΕΝ αποθηκεύτηκε.');
+                        return;
+                    }
+                    if (!db) {
+                        alert('❌ Χωρίς σύνδεση Firebase δεν γίνεται αλλαγή τηλεφώνου (για να μη χαθούν δεδομένα).\n\nΗ αλλαγή ΔΕΝ αποθηκεύτηκε.');
+                        return;
+                    }
+                    const submitBtn = document.querySelector('#editForm button[type="submit"]');
+                    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '⏳ Έλεγχος δεδομένων...'; }
+                    try {
+                        const plan = await prepareCustomerDataMove(oldPhone, newPhone);
+                        if (plan.hasData) {
+                            const ok = confirm('📦 ΑΛΛΑΓΗ ΤΗΛΕΦΩΝΟΥ: ' + oldPhone + ' → ' + newPhone + '\n\n' +
+                                'Θα μεταφερθούν στο νέο τηλέφωνο:\n' +
+                                '• ' + plan.oldTemps + ' θερμοκρασίες + ' + plan.oldClean + ' καθαρισμοί (κουτί)\n' +
+                                '• ' + plan.oldBackups.length + ' μήνες αρχείου 📦\n' +
+                                (plan.newData ? '• Υπάρχει ήδη κουτί στο νέο τηλέφωνο (' + plan.newRecords + ' εγγραφές) - θα ενωθούν χωρίς διπλά\n' : '') +
+                                '\nΤα δεδομένα στο παλιό τηλέφωνο ΜΕΝΟΥΝ όπως είναι (ασφάλεια).\n\nΣυνέχεια;');
+                            if (!ok) {
+                                alert('❌ Ακυρώθηκε. Δεν άλλαξε ΤΙΠΟΤΑ.');
+                                return;
+                            }
+                            if (submitBtn) submitBtn.textContent = '⏳ Μεταφορά δεδομένων...';
+                            const result = await executeCustomerDataMove(plan);
+                            moveMessage = '📦 Μεταφέρθηκαν στο ' + newPhone + ': ' + (result.storeWritten ? (plan.oldTemps + ' θερμοκρασίες, ' + plan.oldClean + ' καθαρισμοί') : 'κουτί: -') + ', ' + result.monthsWritten + ' μήνες αρχείου.';
+                        } else {
+                            moveMessage = 'ℹ️ Δεν υπήρχαν δεδομένα στο παλιό τηλέφωνο για μεταφορά.';
+                        }
+                    } catch (err) {
+                        alert('❌ Σφάλμα μεταφοράς: ' + err.message + '\n\nΗ αλλαγή ΔΕΝ αποθηκεύτηκε. Τα παλιά δεδομένα είναι ανέγγιχτα.');
+                        return;
+                    } finally {
+                        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = '💾 Αποθήκευση'; }
+                    }
+                }
+            }
+
+            if (index !== -1) {
+                const updatedCustomer = { ...customers[index], companyName, phone, email, package: packageType, packageName: packageNames[packageType], expiryDate, storeCount, licenseCode, salt,
+                    afm: document.getElementById('editAfm').value.trim(),
+                    manager: document.getElementById('editManager').value.trim(),
+                    address: document.getElementById('editAddress').value.trim(),
+                    addressNumber: document.getElementById('editAddressNumber').value.trim(),
+                    city: document.getElementById('editCity').value.trim(),
+                    postalCode: document.getElementById('editPostalCode').value.trim(),
+                    notes: document.getElementById('editNotes').value.trim(),
+                    updatedAt: new Date().toISOString()
+                };
+                customers[index] = updatedCustomer;
+                localStorage.setItem('licenseCustomers', JSON.stringify(customers));
+                allCustomers = customers;
+                if (db) db.collection('customers').doc(String(customerId)).set(updatedCustomer);
+                closeEditModal();
+                updateDashboard();
+                displayCustomers();
+                alert('✅ Ενημερώθηκε!' + (moveMessage ? '\n\n' + moveMessage : '') + '\n\n🔑 Νέος Κωδικός:\n' + licenseCode);
+                copyLicenseCode(licenseCode);
+            }
+        });
+
+        // Toggle DEMO
+        function toggleDemo(customerId) {
+            const customer = allCustomers.find(c => c.id === customerId);
+            if (!customer) return;
+            const newDemoStatus = !customer.isDemo;
+            if (!confirm('🏷️ ' + (newDemoStatus ? 'ΕΝΕΡΓΟΠΟΙΗΣΗ' : 'ΑΠΕΝΕΡΓΟΠΟΙΗΣΗ') + ' DEMO\n\n' + customer.companyName + '\n\nΟ κωδικός ΔΕΝ αλλάζει.')) return;
+            const customers = loadCustomers();
+            const index = customers.findIndex(c => c.id === customerId);
+            if (index !== -1) {
+                customers[index].isDemo = newDemoStatus;
+                customers[index].demoToggledAt = new Date().toISOString();
+                localStorage.setItem('licenseCustomers', JSON.stringify(customers));
+                allCustomers = customers;
+            }
+            if (db) db.collection('customers').doc(String(customerId)).update({ isDemo: newDemoStatus, demoToggledAt: new Date().toISOString() });
+            updateDashboard(); displayCustomers();
+        }
+
+        // Suspend/Activate
+        function suspendCustomer(customerId) {
+            const customer = allCustomers.find(c => c.id === customerId);
+            if (!customer || !confirm('⏸️ ΑΝΑΣΤΟΛΗ\n\n' + customer.companyName)) return;
+            const customers = loadCustomers();
+            const index = customers.findIndex(c => c.id === customerId);
+            if (index !== -1) { customers[index].suspended = true; customers[index].suspendedAt = new Date().toISOString(); localStorage.setItem('licenseCustomers', JSON.stringify(customers)); allCustomers = customers; }
+            if (db) db.collection('customers').doc(String(customerId)).update({ suspended: true, suspendedAt: new Date().toISOString() });
+            updateDashboard(); displayCustomers();
+        }
+        function activateCustomer(customerId) {
+            const customer = allCustomers.find(c => c.id === customerId);
+            if (!customer || !confirm('▶️ ΕΝΕΡΓΟΠΟΙΗΣΗ\n\n' + customer.companyName)) return;
+            const customers = loadCustomers();
+            const index = customers.findIndex(c => c.id === customerId);
+            if (index !== -1) { customers[index].suspended = false; customers[index].activatedAt = new Date().toISOString(); localStorage.setItem('licenseCustomers', JSON.stringify(customers)); allCustomers = customers; }
+            if (db) db.collection('customers').doc(String(customerId)).update({ suspended: false, activatedAt: new Date().toISOString() });
+            updateDashboard(); displayCustomers();
+        }
+
+        // Delete
+        function deleteCustomer(customerId) {
+            const customer = allCustomers.find(c => c.id === customerId);
+            if (!customer || !confirm('⚠️ ΔΙΑΓΡΑΦΗ\n\n' + customer.companyName + '\n\nΔεν αναιρείται!')) return;
+            const customers = loadCustomers().filter(c => c.id !== customerId);
+            localStorage.setItem('licenseCustomers', JSON.stringify(customers));
+            allCustomers = customers;
+            if (db) db.collection('customers').doc(String(customerId)).delete();
+            updateDashboard(); showNotifications(); displayCustomers();
+        }
+
+        // Renew
+        function renewCustomer(customerId) {
+            const customer = allCustomers.find(c => c.id === customerId);
+            if (!customer) return;
+            const pkgOptions = { 'demo': {name:'DEMO',days:7,price:0}, 'monthly': {name:'Μηνιαίο',days:30,price:30}, 'quarterly': {name:'Τρίμηνο',days:90,price:50}, 'biannual': {name:'Εξάμηνο',days:180,price:90}, 'annual': {name:'Ετήσιο',days:365,price:160}, 'lifetime': {name:'Lifetime',days:36500,price:399} };
+            const choice = prompt('🔄 ΑΝΑΝΕΩΣΗ: ' + customer.companyName + '\n\n1. DEMO\n2. Μηνιαίο €30\n3. Τρίμηνο €50\n4. Εξάμηνο €90\n5. Ετήσιο €160\n6. Lifetime €399\n\nΕπιλογή (1-6):');
+            if (!choice) return;
+            const keys = Object.keys(pkgOptions);
+            const idx = parseInt(choice) - 1;
+            if (idx < 0 || idx >= keys.length) { alert('❌ Μη έγκυρη επιλογή!'); return; }
+            const selectedPkg = keys[idx];
+            const pkgInfo = pkgOptions[selectedPkg];
+            const storeCount = customer.storeCount || 1;
+            const today = new Date();
+            const currentExpiry = new Date(customer.expiryDate);
+            const baseDate = currentExpiry > today ? currentExpiry : today;
+            const newExpiry = new Date(baseDate.getTime() + pkgInfo.days * 24 * 60 * 60 * 1000);
+            const formattedExpiry = newExpiry.toISOString().split('T')[0];
+            const salt = generateSalt(10);
+            const licenseCode = formatLicenseCode(formattedExpiry, salt, customer.companyName + '|' + customer.phone, selectedPkg, storeCount);
+
+            const customers = loadCustomers();
+            const index = customers.findIndex(c => c.id === customerId);
+            if (index !== -1) {
+                const updated = { ...customers[index], package: selectedPkg, packageName: packageNames[selectedPkg], expiryDate: formattedExpiry, licenseCode, salt, updatedAt: new Date().toISOString() };
+                customers[index] = updated;
+                localStorage.setItem('licenseCustomers', JSON.stringify(customers));
+                allCustomers = customers;
+                if (db) db.collection('customers').doc(String(customerId)).set(updated);
+                updateDashboard(); displayCustomers();
+                alert('✅ Ανανέωση!\n\nΛήξη: ' + newExpiry.toLocaleDateString('el-GR') + '\n\n🔑 ' + licenseCode);
+                copyLicenseCode(licenseCode);
+            }
+        }
+
+        // Bulk Email
+        function selectAllCustomers() { document.querySelectorAll('.customer-checkbox:not([disabled])').forEach(cb => cb.checked = true); updateSelectedCount(); }
+        function deselectAllCustomers() { document.querySelectorAll('.customer-checkbox').forEach(cb => cb.checked = false); updateSelectedCount(); }
+        function toggleAllCheckboxes(checked) { document.querySelectorAll('.customer-checkbox:not([disabled])').forEach(cb => cb.checked = checked); updateSelectedCount(); }
+        function updateSelectedCount() { document.getElementById('selectedCount').textContent = 'Επιλεγμένοι: ' + document.querySelectorAll('.customer-checkbox:checked').length; }
+        function openBulkEmailModal() { const sel = document.querySelectorAll('.customer-checkbox:checked'); if (sel.length === 0) { alert('⚠️ Επιλέξτε πελάτες!'); return; } let html = ''; sel.forEach(cb => html += '<div>✉️ ' + cb.dataset.name + ' - ' + cb.dataset.email + '</div>'); document.getElementById('bulkRecipientsList').innerHTML = html; document.getElementById('bulkEmailModal').classList.add('show'); }
+        function closeBulkEmailModal() { document.getElementById('bulkEmailModal').classList.remove('show'); }
+        const BULK_TEMPLATES = { newVersion: {subject:'Νέα Έκδοση Hygiene Pro',message:'Νέα έκδοση διαθέσιμη!'}, maintenance: {subject:'Συντήρηση',message:'Προγραμματισμένη συντήρηση.'}, christmas: {subject:'Καλές Γιορτές!',message:'Χρόνια Πολλά!'}, easter: {subject:'Καλό Πάσχα!',message:'Καλή Ανάσταση!'}, newyear: {subject:'Καλή Χρονιά!',message:'Ευτυχισμένο το Νέο Έτος!'}, general: {subject:'Ενημέρωση',message:'Θα θέλαμε να σας ενημερώσουμε...'} };
+        const GREETINGS = { company: 'Αγαπητέ {ΕΠΩΝΥΜΙΑ}', customer: 'Αγαπητέ πελάτη', formal: 'Αγαπητέ/ή κύριε/κυρία', none: '' };
+        function applyBulkTemplate() { const t = BULK_TEMPLATES[document.getElementById('bulkTemplate').value]; if (t) { document.getElementById('bulkEmailSubject').value = t.subject; document.getElementById('bulkEmailMessage').value = t.message; } }
+        function updateGreetingPreview() { const g = GREETINGS[document.getElementById('bulkGreeting').value]; document.getElementById('greetingPreview').textContent = g ? g + ',' : '(χωρίς)'; }
+        // v22: επαναφορά από v14 (πραγματική αποστολή)
+        async function sendBulkEmail(event) {
+            event.preventDefault();
+
+            const subject = document.getElementById('bulkEmailSubject').value.trim();
+            const messageTemplate = document.getElementById('bulkEmailMessage').value.trim();
+            const selectedCheckboxes = document.querySelectorAll('.customer-checkbox:checked');
+            const btn = document.getElementById('bulkSendBtn');
+
+            if (!subject || !messageTemplate) {
+                alert('⚠️ Συμπληρώστε θέμα και μήνυμα!');
+                return;
+            }
+
+            btn.disabled = true;
+            btn.innerHTML = '⏳ Αποστολή...';
+            if (typeof emailjs === 'undefined') { alert('❌ Η υπηρεσία email δεν φορτώθηκε. Κάντε refresh (Ctrl+Shift+R).'); btn.disabled = false; btn.innerHTML = '📧 ΑΠΟΣΤΟΛΗ'; return; }
+
+            let successCount = 0;
+            let failCount = 0;
+            const total = selectedCheckboxes.length;
+
+            // Get selected greeting
+            const greetingKey = document.getElementById('bulkGreeting').value;
+            const greetingTemplate = GREETINGS[greetingKey] || '';
+
+            for (const cb of selectedCheckboxes) {
+                const customerEmail = cb.dataset.email;
+                const customerName = cb.dataset.name;
+
+                // Replace placeholder in message
+                const personalizedMessage = messageTemplate.replace(/{ΕΠΩΝΥΜΙΑ}/g, customerName);
+
+                // Replace placeholder in greeting
+                const personalizedGreeting = greetingTemplate.replace(/{ΕΠΩΝΥΜΙΑ}/g, customerName);
+
+                try {
+                    const greetingHtml = personalizedGreeting ? `<p>${personalizedGreeting},</p>` : '';
+                    const emailContent = `
+                        <div style="font-family: Arial, sans-serif; font-size: 14px; line-height: 1.6; color: #333;">
+                            ${greetingHtml}
+
+                            <div style="white-space: pre-wrap;">${personalizedMessage}</div>
+                            ${emailSignatureHtml()}
+                        </div>
+                    `;
+
+                    const templateParams = {
+                        to_email: customerEmail,
+                        email_subject: subject,
+                        email_content: emailContent
+                    };
+
+                    await emailjs.send(EMAILJS_SERVICE_ID, EMAILJS_TEMPLATE_ID, templateParams);
+                    successCount++;
+                    btn.innerHTML = `⏳ ${successCount}/${total}...`;
+
+                    // Small delay to avoid rate limiting
+                    await new Promise(resolve => setTimeout(resolve, 500));
+
+                } catch (error) {
+                    console.error('Error sending to ' + customerEmail, error);
+                    failCount++;
+                }
+            }
+
+            btn.disabled = false;
+            btn.innerHTML = '📧 ΑΠΟΣΤΟΛΗ';
+
+            closeBulkEmailModal();
+            deselectAllCustomers();
+
+            if (failCount === 0) {
+                alert(`✅ Επιτυχής αποστολή!\n\nΣτάλθηκαν ${successCount} emails.`);
+            } else {
+                alert(`⚠️ Αποστολή ολοκληρώθηκε με σφάλματα.\n\n✅ Επιτυχία: ${successCount}\n❌ Αποτυχία: ${failCount}`);
+            }
+        }
+
+        // Export/Backup
+                // v22: επαναφορά από v14 (με Ημ. Έναρξης + Κατάσταση)
+        function exportToCSV() {
+            if (allCustomers.length === 0) {
+                alert('❌ Δεν υπάρχουν πελάτες για export!');
+                return;
+            }
+
+            const headers = ['Επωνυμία', 'Τηλέφωνο', 'Πακέτο', 'Ημερομηνία Έναρξης', 'Ημερομηνία Λήξης', 'Κατάσταση', 'DEMO', 'Κωδικός Ενεργοποίησης'];
+
+            const rows = allCustomers.map(customer => {
+                const status = getCustomerStatus(customer);
+                return [
+                    customer.companyName,
+                    customer.phone,
+                    packageNames[customer.package],
+                    customer.startDate,
+                    customer.expiryDate,
+                    status.text,
+                    customer.isDemo ? 'ΝΑΙ' : 'ΟΧΙ',
+                    customer.licenseCode
+                ];
+            });
+
+            let csvContent = '﻿'; // UTF-8 BOM for Greek characters
+            csvContent += headers.join(',') + '\n';
+            csvContent += rows.map(row => row.map(cell => '"' + String(cell ?? '').replace(/"/g, '""') + '"').join(',')).join('\n');
+
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement('a');
+            const url = URL.createObjectURL(blob);
+
+            const today = new Date().toISOString().split('T')[0];
+            link.setAttribute('href', url);
+            link.setAttribute('download', `hygiene-pro-customers-${today}.csv`);
+            link.style.visibility = 'hidden';
+
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+
+            alert('✅ Τα δεδομένα εξήχθησαν επιτυχώς!');
+        }
+        function exportBackupCRM() { const backup = {timestamp: new Date().toLocaleString('el-GR'), data: allCustomers}; const blob = new Blob([JSON.stringify(backup,null,2)], {type:'application/json'}); const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = 'crm-backup-' + Date.now() + '.json'; link.click(); }
+        function restoreFromBackup(event) { const file = event.target.files[0]; if (!file) return; const reader = new FileReader(); reader.onload = function(e) { try { const backup = JSON.parse(e.target.result); if (!backup.data) { alert('❌ Μη έγκυρο!'); return; } if (confirm('Επαναφορά ' + backup.data.length + ' πελατών;')) { localStorage.setItem('licenseCustomers', JSON.stringify(backup.data)); allCustomers = backup.data; updateDashboard(); displayCustomers(); alert('✅ Επαναφέρθηκαν!'); } } catch(err) { alert('❌ Σφάλμα!'); } }; reader.readAsText(file); event.target.value = ''; }
+        // v22: επαναφορά από v14
+        function printAllCustomersCRM() {
+            const customers = loadCustomers();
+
+            if (customers.length === 0) {
+                alert('⚠️ Δεν υπάρχουν πελάτες για εκτύπωση!');
+                return;
+            }
+
+            let tablesHTML = '';
+            customers.forEach((customer, index) => {
+                tablesHTML += `
+                    <table>
+                        <tr>
+                            <th colspan="2">Α/Α ${index + 1} - ${customer.companyName} ${customer.isDemo ? '🏷️ DEMO' : ''}</th>
+                        </tr>
+                        <tr>
+                            <td><strong>Τηλέφωνο:</strong></td>
+                            <td>${customer.phone}</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Email:</strong></td>
+                            <td>${customer.email || '-'}</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Πακέτο:</strong></td>
+                            <td>${customer.packageName}</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Λήξη:</strong></td>
+                            <td>${customer.expiryDate}</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Κωδικός:</strong></td>
+                            <td style="font-family: monospace; word-break: break-all; font-size: 11px;">${customer.licenseCode}</td>
+                        </tr>
+                    </table>
+                    <br style="page-break-after: always;">
+                `;
+            });
+
+            const printWindow = window.open('', '', 'height=800,width=1000');
+            printWindow.document.write(`
+                <html>
+                <head>
+                    <title>Λίστα Πελατών - Hygiene Pro CRM</title>
+                    <style>
+                        body { font-family: Arial, sans-serif; padding: 20px; }
+                        h1 { text-align: center; color: #4f46e5; border-bottom: 2px solid #4f46e5; padding-bottom: 10px; }
+                        table { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
+                        th { background: #4f46e5; color: white; padding: 10px; text-align: left; }
+                        td { padding: 8px; border-bottom: 1px solid #ddd; }
+                        tr:hover { background: #f9f9f9; }
+                    </style>
+                </head>
+                <body>
+                    <h1>ΛΙΣΤΑ ΠΕΛΑΤΩΝ - HYGIENE PRO CRM</h1>
+                    <p><strong>Ημερομηνία Εκτύπωσης:</strong> ${new Date().toLocaleString('el-GR')}</p>
+                    <p><strong>Σύνολο Πελατών:</strong> ${customers.length}</p>
+                    ${tablesHTML}
+                </body>
+                </html>
+            `);
+            printWindow.document.close();
+            printWindow.print();
+        }
+        function saveEmailSettings() {
+            const v = document.getElementById('systemEmail').value.trim();
+            if (!v.includes('@')) { alert('⚠️ Γράψτε ένα σωστό email!'); return; }
+            localStorage.setItem('systemEmail', v);
+            alert('✅ Αποθηκεύτηκε!\n\nΤο ' + v + ' θα μπαίνει στην υπογραφή των email προς τους πελάτες.');
+        }
+        function loadEmailSettings() {
+            // v22: το παλιό hpro1system δεν χρησιμοποιούνταν πουθενά - αντικαθίσταται με το email του site
+            let saved = localStorage.getItem('systemEmail');
+            if (!saved || saved.trim() === OLD_SYSTEM_EMAIL || !saved.includes('@')) {
+                saved = CONTACT_EMAIL_DEFAULT;
+                localStorage.setItem('systemEmail', saved);
+            }
+            document.getElementById('systemEmail').value = saved;
+        }
+
+
+        // ==================== v22: EMAIL ΠΡΟΣ ΠΕΛΑΤΕΣ (επαναφορά από v14) ====================
+        const CONTACT_EMAIL_DEFAULT = 'hygieneprohellas@gmail.com';
+        const OLD_SYSTEM_EMAIL = 'hpro1system@gmail.com';
+        const COMPANY_MOBILE = '6945770219';
+        const COMPANY_PHONE = '2311111975';
+        const COMPANY_ADDRESS = 'Καπετάν Γκόνη 13, Σταυρούπολη, Θεσσαλονίκη';
+
+        function getContactEmail() {
+            const el = document.getElementById('systemEmail');
+            const v = ((el && el.value) || localStorage.getItem('systemEmail') || '').trim();
+            return (v.includes('@') && v !== OLD_SYSTEM_EMAIL) ? v : CONTACT_EMAIL_DEFAULT;
+        }
+
+        function emailSignatureHtml() {
+            return `<hr style="border: none; border-top: 1px solid #ccc; margin: 20px 0;">
+                        <p>
+                            <strong>📞 Κινητό:</strong> ${COMPANY_MOBILE}<br>
+                            <strong>☎️ Σταθερό:</strong> ${COMPANY_PHONE}<br>
+                            <strong>✉ Email:</strong> ${getContactEmail()}<br>
+                            <strong>📍 Διεύθυνση:</strong> ${COMPANY_ADDRESS}
+                        </p>
+                        <p style="margin-top: 30px;">
+                            Με εκτίμηση,<br>
+                            <strong>HYGIENE PRO SYSTEM</strong><br>
+                            ΚΑΜΠΑΚΟΣ Σ. - ΚΑΡΑΒΑΡΑ Α. Ο.Ε.
+                        </p>`;
+        }
+
+        function emailSignatureText() {
+            return 'Με εκτίμηση,\nHYGIENE PRO SYSTEM\nΚΑΜΠΑΚΟΣ Σ. - ΚΑΡΑΒΑΡΑ Α. Ο.Ε.\n\n' +
+                   'Κινητό: ' + COMPANY_MOBILE + '\nΣταθερό: ' + COMPANY_PHONE + '\nEmail: ' + getContactEmail() + '\nΔιεύθυνση: ' + COMPANY_ADDRESS;
+        }
+
+        async function sendCustomerEmail(customerId, btn, kind) {
+            const customer = allCustomers.find(c => c.id === customerId);
+            if (!customer) { alert('❌ Ο πελάτης δεν βρέθηκε!'); return; }
+            const customerEmail = (customer.email || '').trim();
+            if (!customerEmail) { alert('⚠️ Ο πελάτης δεν έχει email!\n\nΠροσθέστε email από την Επεξεργασία (✏️).'); return; }
+            if (kind === 'renewal' && customer.package === 'lifetime') { alert('ℹ️ Ο πελάτης έχει Lifetime συνδρομή - δεν λήγει, δεν χρειάζεται υπενθύμιση.'); return; }
+            if (typeof emailjs === 'undefined') { alert('❌ Η υπηρεσία email δεν φορτώθηκε. Κάντε refresh (Ctrl+Shift+R).'); return; }
+
+            const what = kind === 'license' ? 'τον ΚΩΔΙΚΟ ΠΡΟΣΒΑΣΗΣ' : 'ΥΠΕΝΘΥΜΙΣΗ ΑΝΑΝΕΩΣΗΣ';
+            if (!confirm('📧 Αποστολή email με ' + what + '\n\nΠελάτης: ' + customer.companyName + '\nΠρος: ' + customerEmail + '\n\nΝα σταλεί;')) return;
+
+            const expiry = new Date(customer.expiryDate).toLocaleDateString('el-GR');
+            const pkg = customer.packageName || packageNames[customer.package] || '';
+            let subject, inner;
+            if (kind === 'license') {
+                subject = 'Κωδικός Πρόσβασης - Hygiene Pro';
+                inner = `<p>Σας αποστέλλουμε τα στοιχεία πρόσβασης για το <strong>Hygiene Pro</strong>:</p>
+                        <div style="background: #f5f5f5; padding: 15px; border-radius: 8px; margin: 20px 0;">
+                            <p><strong>🔑 Κωδικός Πρόσβασης:</strong> ${customer.licenseCode}</p>
+                            <p><strong>📅 Ημερομηνία Λήξης:</strong> ${expiry}</p>
+                            <p><strong>📦 Πακέτο:</strong> ${pkg}</p>
+                        </div>
+                        <p>Για οποιαδήποτε απορία, επικοινωνήστε μαζί μας.</p>`;
+            } else {
+                subject = 'Υπενθύμιση Ανανέωσης - Hygiene Pro';
+                inner = `<p>Η συνδρομή σας στο <strong>Hygiene Pro</strong> λήγει στις <strong>${expiry}</strong>.</p>
+                        <p><strong>Πακέτο:</strong> ${pkg}</p>
+                        <p>Για να συνεχίσετε να χρησιμοποιείτε το σύστημα χωρίς διακοπή, παρακαλούμε επικοινωνήστε μαζί μας για ανανέωση.</p>`;
+            }
+            const emailContent = `
+                    <div style="font-family: Arial, sans-serif; font-size: 14px; line-height: 1.6; color: #333;">
+                        <p>Αγαπητέ/ή <strong>${customer.companyName}</strong>,</p>
+                        ${inner}
+                        ${emailSignatureHtml()}
+                    </div>`;
+
+            const originalText = btn ? btn.innerHTML : '';
+            if (btn) { btn.innerHTML = '⏳'; btn.disabled = true; }
+            try {
+                await emailjs.send(EMAILJS_SERVICE_ID, EMAILJS_TEMPLATE_ID, { to_email: customerEmail, email_subject: subject, email_content: emailContent });
+                if (btn) btn.innerHTML = '✅';
+                alert('✅ Το email στάλθηκε επιτυχώς στο: ' + customerEmail);
+            } catch (error) {
+                console.error('EmailJS Error:', error);
+                if (btn) btn.innerHTML = '❌';
+                alert('❌ Σφάλμα αποστολής email!\n\n' + ((error && (error.text || error.message)) || error));
+            }
+            if (btn) setTimeout(() => { btn.innerHTML = originalText; btn.disabled = false; }, 2000);
+        }
+        function sendLicenseEmail(customerId, btn) { return sendCustomerEmail(customerId, btn, 'license'); }
+        function sendRenewalEmail(customerId, btn) { return sendCustomerEmail(customerId, btn, 'renewal'); }
+
+        // v22: επαναφορά από v14 (με ασφαλή διεύθυνση όταν λείπουν πεδία)
+        function printCustomerCRM(customerId) {
+            const customer = loadCustomers().find(c => c.id === customerId);
+            if (!customer) { alert('❌ Ο πελάτης δεν βρέθηκε!'); return; }
+            const addr = [[customer.address, customer.addressNumber].filter(Boolean).join(' '), [customer.postalCode, customer.city].filter(Boolean).join(' ')].filter(Boolean).join(', ') || 'Δεν δόθηκε';
+            const printWindow = window.open('', '', 'height=600,width=900');
+            if (!printWindow) { alert('⚠️ Ο browser μπλόκαρε το παράθυρο εκτύπωσης. Επιτρέψτε τα αναδυόμενα (pop-ups) για αυτή τη σελίδα.'); return; }
+            printWindow.document.write(`
+                <html>
+                <head>
+                    <title>Λεπτομέρειες Πελάτη - ${customer.companyName}</title>
+                    <style>
+                        body { font-family: Arial, sans-serif; padding: 20px; }
+                        .header { border-bottom: 2px solid #4f46e5; margin-bottom: 20px; padding-bottom: 10px; }
+                        .field { margin: 10px 0; }
+                        .label { font-weight: bold; color: #4f46e5; }
+                        .code-box { background: #f0f0f0; padding: 15px; border-radius: 5px; font-family: monospace; margin-top: 20px; word-break: break-all; }
+                    </style>
+                </head>
+                <body>
+                    <div class="header">
+                        <h2>ΛΕΠΤΟΜΕΡΙΕΣ ΠΕΛΑΤΗ - HYGIENE PRO CRM</h2>
+                        <p>Ημερομηνία Εκτύπωσης: ${new Date().toLocaleString('el-GR')}</p>
+                    </div>
+                    <div class="field"><span class="label">Επωνυμία:</span> ${customer.companyName}</div>
+                    <div class="field"><span class="label">Τηλέφωνο:</span> ${customer.phone}</div>
+                    <div class="field"><span class="label">Email:</span> ${customer.email || 'Δεν δόθηκε'}</div>
+                    <div class="field"><span class="label">Διεύθυνση:</span> ${addr}</div>
+                    <div class="field"><span class="label">ΑΦΜ:</span> ${customer.afm || 'Δεν δόθηκε'}</div>
+                    <div class="field"><span class="label">Υπεύθυνος:</span> ${customer.manager || 'Δεν δόθηκε'}</div>
+                    <div class="field"><span class="label">Πακέτο:</span> ${customer.packageName || packageNames[customer.package] || ''}</div>
+                    <div class="field"><span class="label">Ημερομηνία Λήξης:</span> ${new Date(customer.expiryDate).toLocaleDateString('el-GR')}</div>
+                    <div class="field"><span class="label">DEMO:</span> ${customer.isDemo ? 'ΝΑΙ' : 'ΟΧΙ'}</div>
+                    <div class="code-box">
+                        <strong>🔐 ΚΩΔΙΚΟΣ ΠΕΛΑΤΗ:</strong><br><br>
+                        ${customer.licenseCode}
+                    </div>
+                    ${customer.notes ? `<div class="field"><span class="label">Παρατηρήσεις:</span> ${customer.notes}</div>` : ''}
+                </body>
+                </html>
+            `);
+            printWindow.document.close();
+            printWindow.print();
+        }
+
+        // ==================== v22: 📤 ΑΠΟΣΤΟΛΗ του Excel 2 ετών ====================
+        // 1ο κλικ: ετοιμάζει το αρχείο (φόρτωση από Firebase). 2ο κλικ: Gmail ή Κοινοποίηση
+        // (ο browser επιτρέπει άνοιγμα Gmail/κοινοποίησης ΜΟΝΟ αμέσως μετά από κλικ - γι' αυτό 2 βήματα)
+        let pendingSend = null;
+
+        function resetSendPanel() {
+            pendingSend = null;
+            const p = document.getElementById('sendBackupsPanel');
+            if (p) { p.style.display = 'none'; p.innerHTML = ''; }
+            const b = document.getElementById('sendAllBackupsBtn');
+            if (b) { b.disabled = false; b.innerHTML = '📤 ΑΠΟΣΤΟΛΗ ΜΕ EMAIL (το Excel των 2 ετών)'; }
+        }
+
+        async function prepareSendAllBackups() {
+            if (!currentBackupsCustomer || !db) return;
+            if (typeof XLSX === 'undefined' || typeof LZString === 'undefined') { alert('❌ Βιβλιοθήκες δεν φορτώθηκαν. Κάντε refresh (Ctrl+Shift+R).'); return; }
+            const btn = document.getElementById('sendAllBackupsBtn');
+            const customer = currentBackupsCustomer;
+            btn.disabled = true; btn.innerHTML = '⏳ Ετοιμάζεται το αρχείο...';
+            try {
+                const all = await collectAllBackupRecords(getStoreDataId(customer));
+                const total = all.temperatures.length + all.cleaning.length + all.c3Records.length + all.pestControl.length;
+                if (total === 0) { alert('⚠️ Δεν βρέθηκαν καταγραφές για αυτόν τον πελάτη!'); resetSendPanel(); return; }
+                const built = buildBackupExcel(all, customer.companyName, 'Πλήρες Αρχείο 2 Ετών', 'ΟΛΑ_2_ΕΤΗ', true);
+                if (!built) { resetSendPanel(); return; }
+                const bytes = XLSX.write(built.wb, { bookType: 'xlsx', type: 'array', compression: true });
+                const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+                const file = new File([bytes], built.fileName, { type: mime });
+                if (currentBackupsCustomer !== customer) return; // άλλαξε πελάτης στο μεταξύ
+                pendingSend = { file, customer, counts: { t: all.temperatures.length, c: all.cleaning.length } };
+
+                let canShare = false;
+                try { canShare = !!(navigator.canShare && navigator.canShare({ files: [file] })); } catch (e) { canShare = false; }
+                const kb = Math.max(1, Math.round(file.size / 1024));
+                const p = document.getElementById('sendBackupsPanel');
+                p.innerHTML =
+                    '<div style="font-weight:600; margin-bottom:8px;">✅ Το αρχείο είναι έτοιμο: ' + built.fileName + ' (' + kb + ' KB)</div>' +
+                    '<div style="margin-bottom:12px;">🌡️ Θερμοκρασίες: <b>' + pendingSend.counts.t + '</b> &nbsp;·&nbsp; 🧹 Καθαριότητα: <b>' + pendingSend.counts.c + '</b></div>' +
+                    '<div style="margin-bottom:10px;">Διάλεξε πώς θα το στείλεις:</div>' +
+                    '<button class="btn" onclick="sendBackupsViaGmail()" style="background:#ea4335; color:white; padding:12px 20px; margin:0 8px 8px 0;">📧 Με Gmail</button>' +
+                    (canShare ? '<button class="btn" onclick="sendBackupsViaShare()" style="background:#7c3aed; color:white; padding:12px 20px; margin:0 8px 8px 0;">📲 Κοινοποίηση (Viber, Outlook...)</button>' : '') +
+                    '<div id="sendBackupsHint" style="margin-top:8px; color:#065f46;"></div>';
+                p.style.display = 'block';
+                btn.disabled = false; btn.innerHTML = '🔄 Ξανά προετοιμασία αρχείου';
+            } catch (e) {
+                console.error(e);
+                alert('❌ Σφάλμα: ' + e.message);
+                resetSendPanel();
+            }
+        }
+
+        function sendBackupsViaGmail() {
+            if (!pendingSend) return;
+            const { file, customer } = pendingSend;
+            // 1. Ανοίγει νέο μήνυμα Gmail (ΠΡΩΤΑ, για να μην το μπλοκάρει ο browser)
+            const subject = 'Αρχείο Καταγραφών 2 Ετών - ' + customer.companyName;
+            const bodyTxt = 'Καλησπέρα σας,\n\nΣας επισυνάπτουμε το αρχείο καταγραφών (θερμοκρασίες - καθαριότητα) της επιχείρησης ' +
+                customer.companyName + ' για τα τελευταία 2 έτη.\n\n' + emailSignatureText();
+            const url = 'https://mail.google.com/mail/?view=cm&fs=1&su=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(bodyTxt);
+            const w = window.open(url, '_blank');
+            // 2. Κατεβαίνει το αρχείο για να το επισυνάψεις
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(file); a.download = file.name;
+            document.body.appendChild(a); a.click(); document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+            const hint = document.getElementById('sendBackupsHint');
+            if (hint) hint.innerHTML = (w ? '✅ Άνοιξε νέο μήνυμα στο Gmail και κατέβηκε το αρχείο.' : '⚠️ Ο browser μπλόκαρε το Gmail - επιτρέψτε τα αναδυόμενα (pop-ups). Το αρχείο κατέβηκε.') +
+                '<br><b>Στο Gmail:</b> 1) γράψε σε ποιον πάει, 2) πάτα 📎 και διάλεξε το <b>' + file.name + '</b> από τις Λήψεις, 3) Αποστολή.';
+        }
+
+        function sendBackupsViaShare() {
+            if (!pendingSend) return;
+            const { file, customer } = pendingSend;
+            const hint = document.getElementById('sendBackupsHint');
+            navigator.share({ files: [file], title: 'Αρχείο Καταγραφών 2 Ετών - ' + customer.companyName,
+                              text: 'Αρχείο καταγραφών (θερμοκρασίες - καθαριότητα) - ' + customer.companyName })
+                .then(() => { if (hint) hint.innerHTML = '✅ Το αρχείο δόθηκε για αποστολή.'; })
+                .catch(err => {
+                    if (err && err.name === 'AbortError') return; // ο χρήστης έκλεισε το μενού
+                    if (hint) hint.innerHTML = '⚠️ Η κοινοποίηση δεν έγινε (' + ((err && err.message) || err) + '). Δοκιμάστε «📧 Με Gmail».';
+                });
+        }
+        // ==================== /v22 ====================
+
+
+        // ==================== v23: ΠΛΗΡΕΣ ΑΝΤΙΓΡΑΦΟ ΒΑΣΗΣ ====================
+        // Κατεβάζει ΟΛΗ τη Firebase (customers + store_data + backups) σε ένα αρχείο, ακριβώς όπως είναι αποθηκευμένη
+        async function exportFullDatabase() {
+            if (!db || !firebaseReady) { alert('❌ Η Firebase δεν είναι συνδεδεμένη!'); return; }
+            const btn = document.getElementById('fullBackupBtn');
+            const orig = btn ? btn.innerHTML : '';
+            if (btn) { btn.disabled = true; btn.innerHTML = '⏳ Λήψη βάσης...'; }
+            try {
+                const out = { type: 'HYGIENE_PRO_FULL_BACKUP', tool: 'CRM v23', project: 'hygiene-pro-crm',
+                              createdAt: new Date().toISOString(), collections: {}, counts: {} };
+                for (const col of ['customers', 'store_data', 'backups']) {
+                    const snap = await db.collection(col).get();
+                    out.collections[col] = {};
+                    snap.forEach(d => { out.collections[col][d.id] = d.data(); });
+                    out.counts[col] = Object.keys(out.collections[col]).length;
+                }
+                const blob = new Blob([JSON.stringify(out)], { type: 'application/json' });
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = 'HYGIENE-PRO-ΠΛΗΡΕΣ-ΑΝΤΙΓΡΑΦΟ-' + new Date().toISOString().slice(0, 10) + '.json';
+                document.body.appendChild(a); a.click(); document.body.removeChild(a);
+                setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+                alert('✅ Πλήρες αντίγραφο βάσης κατέβηκε!\n\n' +
+                      '👥 Πελάτες: ' + out.counts.customers + '\n' +
+                      '📦 Κουτιά (store_data): ' + out.counts.store_data + '\n' +
+                      '🗄️ Μήνες αρχείου (backups): ' + out.counts.backups + '\n\n' +
+                      'Φυλάξτε το αρχείο σε ασφαλές σημείο (π.χ. USB ή Google Drive).');
+            } catch (e) {
+                console.error(e);
+                alert('❌ Σφάλμα λήψης βάσης: ' + e.message);
+            }
+            if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+        }
+
+        // Modal close on outside click
+        window.onclick = function(event) {
+            if (event.target.classList.contains('modal')) event.target.classList.remove('show');
+        };
+
+        // Init
+        function init() { loadEmailSettings(); loadCustomers(); updateDashboard(); showNotifications(); displayCustomers(); }
+        setInterval(() => { if (!document.getElementById('bulkEmailModal').classList.contains('show') && !document.getElementById('recordsModal').classList.contains('show') && !document.getElementById('backupsModal').classList.contains('show')) { loadCustomers(); updateDashboard(); displayCustomers(); } }, 30000);
+        init();
+    </script>
+</body>
+</html>
