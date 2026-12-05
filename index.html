@@ -1,5 +1,6 @@
 <!DOCTYPE html>
-<!-- HYGIENE PRO CUSTOMER APP v10.3.18 -->
+<!-- HYGIENE PRO CUSTOMER APP v10.3.19 -->
+<!-- v10.3.19: ΑΡΧΕΙΟ 3 ΕΤΩΝ ΕΦΕΤ - το αρχείο (backups) κρατιέται 36 μήνες (πριν 24) + το φίλτρο Από-Έως βλέπει έως 36 μήνες πίσω. Ιερές συναρτήσεις αμετάβλητες -->
 <!-- v10.3.18: FIX ΔΙΠΛΩΝ - Η συσκευή κρατάει 13 μήνες (το checkAndRecord κοιτάει 365 μέρες), επιδιόρθωση ξαναγραμμένων μερών από το αρχείο, αρχείο χωρίς διπλά, αρχείο 24 μηνών, HTML backup μόνο σε διαγραφή -->
 <!-- v10.3.17: ΝΕΟ - Τα φίλτρα της οθόνης προβολής (πίνακας/EXCEL/PDF) βλέπουν ΚΑΙ το αρχείο 2 ετών + fix ανανέωσης μετά από ΚΑΤΑΧΩΡΗΣΗ -->
 <!-- v10.3.16: ΒΕΛΤΙΩΣΗ - Setup backup κατεβάζει ΚΑΙ Excel + αυτόματο πλάτος στηλών σε όλα τα Excel -->
@@ -12,7 +13,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hygiene Pro System v10.3.18</title>
+    <title>Hygiene Pro System v10.3.19</title>
     
     <!-- LZ-String Compression Library -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
@@ -27,7 +28,7 @@
     <!-- v10.3.14: AUTO-CACHE-CLEAR - Καθαρίζει cache όταν αλλάζει η έκδοση -->
     <script>
         (function() {
-            const CURRENT_VERSION = '10.3.18';
+            const CURRENT_VERSION = '10.3.19';
             const STORED_VERSION = localStorage.getItem('hygiene_app_version');
 
             if (STORED_VERSION !== CURRENT_VERSION) {
@@ -1828,9 +1829,9 @@
                         <button style="background: rgba(255,255,255,0.2); border: 2px solid white; color: white; padding: 10px 20px; font-weight: bold; cursor: pointer; border-radius: 5px;" onclick="showLastBackupInfo()">
                             🕐 Last Backup
                         </button>
-                        <!-- v10.3.15: Αρχείο 2 ετών (ΕΦΕΤ) -->
+                        <!-- v10.3.15/v10.3.19: Αρχείο 3 ετών (ΕΦΕΤ) -->
                         <button style="grid-column: 1 / -1; background: rgba(255,255,255,0.25); border: 2px solid white; color: white; padding: 12px 20px; font-weight: bold; cursor: pointer; border-radius: 5px;" onclick="showArchiveModal()">
-                            📦 ΑΡΧΕΙΟ 2 ΕΤΩΝ (ΕΦΕΤ)
+                            📦 ΑΡΧΕΙΟ 3 ΕΤΩΝ (ΕΦΕΤ)
                         </button>
                     </div>
                     <p style="margin-top: 10px; font-size: 0.85rem; opacity: 0.9;">
@@ -2798,10 +2799,11 @@
 
         // ============================================================
         // 📦 v10.3.15: ΣΥΣΤΗΜΑ 2 ΕΤΩΝ (ΑΠΑΙΤΗΣΗ ΕΦΕΤ)
-        // v10.3.18: Συσκευή = 13 μήνες | Αρχείο (backups) = ό,τι > 6 μηνών, κρατιέται 24 μήνες από σήμερα
+        // v10.3.19: Συσκευή = 13 μήνες | Αρχείο (backups) = ό,τι > 6 μηνών, κρατιέται 36 μήνες (3 χρόνια) από σήμερα
         // ============================================================
         // ✅ v10.3.18 FIX: Το αρχείο κρατάει 24 μήνες ΑΠΟ ΣΗΜΕΡΑ (πριν: 18 → κάλυψη μόνο 18 μηνών)
-        const BACKUP_MONTHS_TO_KEEP = 24;
+        // ✅ v10.3.19: 3 χρόνια (36 μήνες). Ίδιο όριο με τους κανόνες Firebase (διαγραφή μόνο > 36 μηνών)
+        const BACKUP_MONTHS_TO_KEEP = 36;
         // ✅ v10.3.18 FIX: Η συσκευή κρατάει 13 μήνες. Το checkAndRecord (ιερό - δεν αλλάζει) συμπληρώνει
         // κενά έως 365 μέρες πίσω. Αν σβήναμε στους 6 μήνες, ξαναέγραφε τις μέρες 6-12 μηνών → ΔΙΠΛΑ (03/12/2026).
         const LOCAL_MONTHS_TO_KEEP = 13;
@@ -2978,7 +2980,7 @@
             return true;
         }
 
-        // ✅ v10.3.18: Διαγράφει backups παλαιότερα από 24 μήνες από σήμερα (2 χρόνια ΕΦΕΤ).
+        // ✅ v10.3.19: Διαγράφει backups παλαιότερα από BACKUP_MONTHS_TO_KEEP (36) μήνες από σήμερα (3 χρόνια ΕΦΕΤ).
         // ΜΟΝΟ τα δικά μας backups (query με customerDocId). Ποτέ δεν πετάει exception.
         async function cleanupOldBackups() {
             if (!db || !customerDocId) return;
@@ -9037,7 +9039,7 @@ if (temp >= minTemp && temp <= maxTemp) {
 
             saveData();
 
-            // Καθάρισμα αρχείου > 24 μηνών
+            // Καθάρισμα αρχείου > 36 μηνών (v10.3.19)
             cleanupOldBackups();
         }
 
@@ -9516,14 +9518,14 @@ if (temp >= minTemp && temp <= maxTemp) {
         let dataViewArchiveCache = {};   // { 'YYYY-MM': { temperatures: [], cleaning: [] } }
         let dataViewArchiveOwner = null; // για ποιον πελάτη είναι το cache
 
-        // Ποιοι μήνες του διαστήματος μπορεί να είναι στο αρχείο (έως 24 μήνες πίσω)
+        // Ποιοι μήνες του διαστήματος μπορεί να είναι στο αρχείο (v10.3.19: έως BACKUP_MONTHS_TO_KEEP = 36 μήνες πίσω)
         function getDataViewArchiveMonths(dateFrom, dateTo) {
             const monthsToKeep = (systemData.businessInfo && systemData.businessInfo.monthsToKeep) || 6;
             const liveStart = new Date();
             liveStart.setMonth(liveStart.getMonth() - monthsToKeep);
             const lastArchiveYM = formatDate(liveStart).substring(0, 7);   // ο μήνας-όριο (μπορεί να είναι μισός στο αρχείο)
             const oldest = new Date();
-            oldest.setMonth(oldest.getMonth() - 24);
+            oldest.setMonth(oldest.getMonth() - BACKUP_MONTHS_TO_KEEP);
             const oldestYM = formatDate(oldest).substring(0, 7);
 
             let startYM = (dateFrom || '').substring(0, 7);
@@ -9536,7 +9538,7 @@ if (temp >= minTemp && temp <= maxTemp) {
             let y = parseInt(startYM.substring(0, 4), 10);
             let m = parseInt(startYM.substring(5, 7), 10);
             let guard = 0;
-            while (guard++ < 30) {
+            while (guard++ < 48) {
                 const ym = y + '-' + String(m).padStart(2, '0');
                 if (ym > endYM) break;
                 months.push(ym);
@@ -9561,7 +9563,7 @@ if (temp >= minTemp && temp <= maxTemp) {
             if (missing.length === 0) return 'ok';
 
             const info = document.getElementById('dataViewInfo');
-            if (info) info.textContent = '⏳ Φόρτωση αρχείου 2 ετών (' + missing.length + ' μήνες)...';
+            if (info) info.textContent = '⏳ Φόρτωση αρχείου 3 ετών (' + missing.length + ' μήνες)...';
 
             let failed = false;
             await Promise.all(missing.map(async ym => {
@@ -9611,7 +9613,7 @@ if (temp >= minTemp && temp <= maxTemp) {
         // Μήνυμα αν το αρχείο δεν μπόρεσε να φορτωθεί
         function notifyDataViewArchiveStatus(status) {
             if (status === 'offline') {
-                showNotification('⚠️ Το αρχείο 2 ετών θέλει internet - εμφανίζονται μόνο τα τοπικά δεδομένα');
+                showNotification('⚠️ Το αρχείο 3 ετών θέλει internet - εμφανίζονται μόνο τα τοπικά δεδομένα');
             } else if (status === 'error') {
                 showNotification('⚠️ Κάποιοι μήνες του αρχείου δεν φορτώθηκαν - δοκιμάστε ξανά');
             }
@@ -11720,11 +11722,11 @@ if (temp >= minTemp && temp <= maxTemp) {
     </div>
 
 
-    <!-- 📦 v10.3.15: Modal Αρχείου 2 Ετών (ΕΦΕΤ) -->
+    <!-- 📦 v10.3.15/v10.3.19: Modal Αρχείου 3 Ετών (ΕΦΕΤ) -->
     <div id="archiveModal" style="display: none; position: fixed; z-index: 10000; left: 0; top: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.55); overflow-y: auto;">
         <div style="background: white; margin: 40px auto; padding: 0; border-radius: 15px; max-width: 650px; width: 92%; box-shadow: 0 10px 40px rgba(0,0,0,0.35); overflow: hidden;">
             <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 20px 25px; color: white;">
-                <h3 style="margin: 0;">📦 Αρχείο Καταγραφών 2 Ετών</h3>
+                <h3 style="margin: 0;">📦 Αρχείο Καταγραφών 3 Ετών</h3>
                 <p style="margin: 5px 0 0 0; font-size: 13px; opacity: 0.9;">Αρχειοθετημένοι μήνες (παλαιότεροι των 6 μηνών) - Απαίτηση ΕΦΕΤ</p>
             </div>
             <div style="padding: 20px 25px;">
@@ -11739,7 +11741,7 @@ if (temp >= minTemp && temp <= maxTemp) {
 
     <script>
     // ============================================================
-    // 📦 v10.3.15: ΠΡΟΒΟΛΗ & ΛΗΨΗ ΑΡΧΕΙΟΥ 2 ΕΤΩΝ (πλευρά πελάτη)
+    // 📦 v10.3.15/v10.3.19: ΠΡΟΒΟΛΗ & ΛΗΨΗ ΑΡΧΕΙΟΥ 3 ΕΤΩΝ (πλευρά πελάτη)
     // ============================================================
     async function showArchiveModal() {
         document.getElementById('archiveModal').style.display = 'block';
@@ -11762,7 +11764,7 @@ if (temp >= minTemp && temp <= maxTemp) {
             if (backups.length === 0) {
                 document.getElementById('archiveModalContent').innerHTML =
                     '<p style="color: #666; text-align: center; padding: 20px;">📭 Δεν υπάρχουν ακόμα αρχειοθετημένοι μήνες.<br><br>' +
-                    'Το αρχείο γεμίζει αυτόματα: κάθε καταγραφή που περνάει τους 6 μήνες μεταφέρεται εδώ και μένει διαθέσιμη για 2 χρόνια.</p>';
+                    'Το αρχείο γεμίζει αυτόματα: κάθε καταγραφή που περνάει τους 6 μήνες μεταφέρεται εδώ και μένει διαθέσιμη για 3 χρόνια.</p>';
                 return;
             }
 
