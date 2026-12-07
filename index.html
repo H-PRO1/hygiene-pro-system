@@ -1,5 +1,6 @@
 <!DOCTYPE html>
-<!-- HYGIENE PRO CUSTOMER APP v10.3.19 -->
+<!-- HYGIENE PRO CUSTOMER APP v10.3.20 -->
+<!-- v10.3.20: ΣΤΑΔΙΟ 2 ΑΣΦΑΛΕΙΑΣ - App Check («πορτιέρης», Google reCAPTCHA) σε ΠΑΡΑΚΟΛΟΥΘΗΣΗ με ζώνη ασφαλείας (αν η Google δεν απαντά, όλα δουλεύουν όπως πριν) + ενημέρωση Πολιτικής Απορρήτου/υποσέλιδου + διόρθωση email στους Όρους/Απόρρητο + Όροι Χρήσης: νέα ενότητα 6 «Πρόσβαση στις Καταγραφές σας» (δωρεάν κατέβασμα μόνοι σας, 20 € + ΦΠΑ αν τα στείλουμε εμείς, 30 ημέρες μετά τη λήξη). Ιερές συναρτήσεις αμετάβλητες -->
 <!-- v10.3.19: ΑΡΧΕΙΟ 3 ΕΤΩΝ ΕΦΕΤ - το αρχείο (backups) κρατιέται 36 μήνες (πριν 24) + το φίλτρο Από-Έως βλέπει έως 36 μήνες πίσω. Ιερές συναρτήσεις αμετάβλητες -->
 <!-- v10.3.18: FIX ΔΙΠΛΩΝ - Η συσκευή κρατάει 13 μήνες (το checkAndRecord κοιτάει 365 μέρες), επιδιόρθωση ξαναγραμμένων μερών από το αρχείο, αρχείο χωρίς διπλά, αρχείο 24 μηνών, HTML backup μόνο σε διαγραφή -->
 <!-- v10.3.17: ΝΕΟ - Τα φίλτρα της οθόνης προβολής (πίνακας/EXCEL/PDF) βλέπουν ΚΑΙ το αρχείο 2 ετών + fix ανανέωσης μετά από ΚΑΤΑΧΩΡΗΣΗ -->
@@ -13,7 +14,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hygiene Pro System v10.3.19</title>
+    <title>Hygiene Pro System v10.3.20</title>
     
     <!-- LZ-String Compression Library -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
@@ -24,11 +25,12 @@
     <!-- Firebase SDK -->
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-check-compat.js"></script>
 
     <!-- v10.3.14: AUTO-CACHE-CLEAR - Καθαρίζει cache όταν αλλάζει η έκδοση -->
     <script>
         (function() {
-            const CURRENT_VERSION = '10.3.19';
+            const CURRENT_VERSION = '10.3.20';
             const STORED_VERSION = localStorage.getItem('hygiene_app_version');
 
             if (STORED_VERSION !== CURRENT_VERSION) {
@@ -2230,6 +2232,75 @@
             appId: "1:938318779496:web:c39b3aa23ba40fc75417dd"
         };
 
+        // 🛡️ APPCHECK-START (Στάδιο 2 ασφάλειας - «πορτιέρης» με ζώνη ασφαλείας)
+        // Δημόσιο κλειδί reCAPTCHA Enterprise (Fraud Defense) για h-pro1.github.io - ΔΕΝ είναι μυστικό.
+        const APP_CHECK_SITE_KEY = '6LfvVUEuAAAAAHLmegJBHLHWdUjoKTLAmhF-mWe0';
+        // Γιατί «ζώνη ασφαλείας»: αν το αρχείο της Google δεν φτάσει ποτέ (π.χ. άνοιγμα χωρίς internet),
+        // η Firebase περιμένει για πάντα και η βάση δεν απαντά. Γι' αυτό:
+        // 1) ΠΡΩΤΑ ρωτάμε τη Google (έως 8 δευτ.). Αν δεν απαντήσει, ΔΕΝ βάζουμε πορτιέρη (όλα δουλεύουν όπως πριν).
+        // 2) Κάθε ζήτηση «κάρτας» έχει χρονόμετρο 5 δευτ. - αν κολλήσει, η βάση συνεχίζει χωρίς κάρτα.
+        const APP_CHECK_LOAD_WAIT_MS = 8000;   // πόσο περιμένουμε τη Google να φορτώσει
+        const APP_CHECK_CARD_WAIT_MS = 5000;   // πόσο περιμένουμε για κάθε «κάρτα»
+        const APP_CHECK_RETRY_WAIT_MS = 1500;  // v10.3.20: αν η Google «κόλλησε» μία φορά, τις επόμενες φορές περιμένουμε λιγότερο
+        // v10.3.20 (εφαρμογή πελάτη): «σήμα» ότι ο πορτιέρης τελείωσε το ξεκίνημά του (ενεργός ή όχι).
+        // Η εκκίνηση περιμένει αυτό το σήμα (το πολύ λίγα δευτερόλεπτα) ώστε τα πρώτα αιτήματα να έχουν κάρτα.
+        let hpAppCheckSettle = null;
+        const hpAppCheckSettled = new Promise(r => { hpAppCheckSettle = r; });
+        function hpAppCheckFinish(state) { try { if (hpAppCheckSettle) { hpAppCheckSettle(state); hpAppCheckSettle = null; } } catch (e) {} }
+        function hpWaitAppCheck(maxMs) { return Promise.race([hpAppCheckSettled, new Promise(r => setTimeout(() => r('timeout'), maxMs))]); }
+        function hpLoadRecaptcha(cb) {
+            let done = false, timer = null;
+            const finish = (ok) => { if (!done) { done = true; clearTimeout(timer); cb(ok); } };
+            timer = setTimeout(() => finish(false), APP_CHECK_LOAD_WAIT_MS);
+            const whenReady = () => {
+                try {
+                    window.grecaptcha.enterprise.ready(() => finish(typeof window.grecaptcha.enterprise.execute === 'function'));
+                } catch (e) { finish(false); }
+            };
+            if (window.grecaptcha && window.grecaptcha.enterprise) return whenReady();
+            const s = document.createElement('script');
+            s.src = 'https://www.google.com/recaptcha/enterprise.js';
+            s.async = true;
+            s.onload = () => { if (window.grecaptcha && window.grecaptcha.enterprise) whenReady(); else finish(false); };
+            s.onerror = () => finish(false);
+            document.head.appendChild(s);
+        }
+        function hpStartAppCheck() {
+            try {
+                if (!(typeof firebase !== 'undefined' && firebase.appCheck && firebase.appCheck.ReCaptchaEnterpriseProvider)) {
+                    console.warn('⚠️ App Check: δεν φόρτωσε - συνέχεια χωρίς αυτό');
+                    hpAppCheckFinish('no-sdk');
+                    return;
+                }
+                hpLoadRecaptcha((ok) => {
+                    if (!ok) { console.warn('⚠️ App Check: η Google δεν απάντησε - συνέχεια χωρίς αυτό'); hpAppCheckFinish('no-google'); return; }
+                    try {
+                        const ent = window.grecaptcha.enterprise;
+                        const originalExecute = ent.execute.bind(ent);
+                        let slowTimes = 0;   // πόσες φορές στη σειρά η Google δεν έδωσε κάρτα εγκαίρως
+                        ent.execute = function () {
+                            const args = arguments;
+                            const waitMs = slowTimes > 0 ? APP_CHECK_RETRY_WAIT_MS : APP_CHECK_CARD_WAIT_MS;
+                            return Promise.race([
+                                Promise.resolve(originalExecute.apply(null, args)).then(t => { slowTimes = 0; return t; }),
+                                new Promise((_, reject) => setTimeout(() => { slowTimes++; reject(new Error('reCAPTCHA timeout')); }, waitMs))
+                            ]);
+                        };
+                        firebase.appCheck().activate(new firebase.appCheck.ReCaptchaEnterpriseProvider(APP_CHECK_SITE_KEY), true);
+                        console.log('🛡️ App Check: ενεργό');
+                        hpAppCheckFinish('active');
+                    } catch (acErr) {
+                        console.warn('⚠️ App Check: δεν ξεκίνησε - συνέχεια χωρίς αυτό', acErr && acErr.message);
+                        hpAppCheckFinish('error');
+                    }
+                });
+            } catch (acErr) {
+                console.warn('⚠️ App Check: δεν ξεκίνησε - συνέχεια χωρίς αυτό', acErr && acErr.message);
+                hpAppCheckFinish('error');
+            }
+        }
+        // 🛡️ APPCHECK-END
+
         // Initialize Firebase
         function initFirebase() {
             try {
@@ -2237,6 +2308,7 @@
                 if (typeof firebase !== 'undefined') {
                     console.log('🔥 [v10.3.14] Firebase SDK loaded, initializing...');
                     firebase.initializeApp(firebaseConfig);
+                    hpStartAppCheck();   // 🛡️ Στάδιο 2: πορτιέρης (με ζώνη ασφαλείας - δεν σταματά τίποτα)
                     db = firebase.firestore();
 
                     // ✅ v10.3.14: FIX για 404 WebChannel errors
@@ -4544,6 +4616,12 @@
             console.log('   businessInfo.type:', systemData.businessInfo?.type);
             console.log('   cleaningSettings.autoTickHours:', systemData.cleaningSettings?.autoTickHours);
             
+            // 🛡️ v10.3.20: περιμένουμε τον πορτιέρη πριν την πρώτη επαφή με τη βάση,
+            // ώστε και τα πρώτα αιτήματα να έχουν «κάρτα» (συνήθως 0 δευτ., το πολύ 4, χωρίς internet καθόλου)
+            if (firebaseReady && navigator.onLine !== false && typeof hpWaitAppCheck === 'function') {
+                try { await hpWaitAppCheck(4000); } catch (e) {}
+            }
+
             // Hide everything first
             hideAllScreens();
             
@@ -11574,7 +11652,7 @@ if (temp >= minTemp && temp <= maxTemp) {
             </div>
             
             <div style="line-height: 1.8; color: #333; font-size: 14px;">
-                <p style="color: #666; margin-bottom: 20px;"><strong>Τελευταία ενημέρωση:</strong> Φεβρουάριος 2026</p>
+                <p style="color: #666; margin-bottom: 20px;"><strong>Τελευταία ενημέρωση:</strong> Δεκέμβριος 2026</p>
                 
                 <h3 style="color: #667eea; margin-top: 25px;">1. Περιγραφή Υπηρεσίας</h3>
                 <p>Η υπηρεσία <strong>HYGIENE PRO</strong> είναι ένα σύστημα ψηφιακής καταγραφής θερμοκρασιών και καθαριότητας εγκατάστασης, με τήρηση αρχείων υγιεινής. Παρέχεται από την εταιρεία <strong>ΚΑΜΠΑΚΟΣ Σ. - ΚΑΡΑΒΑΡΑ Α. Ο.Ε.</strong> ως συνδρομητική υπηρεσία.</p>
@@ -11614,7 +11692,18 @@ if (temp >= minTemp && temp <= maxTemp) {
                     <strong>Τα χρήματα των συνδρομών δεν επιστρέφονται.</strong> Σε περίπτωση ακύρωσης, η υπηρεσία παραμένει ενεργή μέχρι τη λήξη της τρέχουσας περιόδου συνδρομής και δεν ανανεώνεται αυτόματα.
                 </p>
                 
-                <h3 style="color: #667eea; margin-top: 25px;">6. Διακοπή Υπηρεσίας</h3>
+                <h3 style="color: #667eea; margin-top: 25px;">6. Πρόσβαση στις Καταγραφές σας</h3>
+                <ul style="margin-left: 20px;">
+                    <li><strong>Δωρεάν, μόνοι σας:</strong> Όσο η συνδρομή σας είναι ενεργή, μπορείτε να κατεβάζετε όποτε θέλετε όλες τις καταγραφές σας (θερμοκρασίες, καθαριότητα κ.λπ.) σε Excel ή PDF, απευθείας από την εφαρμογή, χωρίς καμία χρέωση.</li>
+                    <li><strong>Από εμάς, με χρέωση:</strong> Αν ζητήσετε να ετοιμάσουμε και να σας στείλουμε εμείς τα αρχεία των καταγραφών σας, η υπηρεσία κοστίζει <strong>20 € + ΦΠΑ</strong> για κάθε αποστολή.</li>
+                    <li><strong>Χωρίς χρέωση</strong>, αν δεν μπορείτε να κατεβάσετε τα αρχεία σας λόγω τεχνικού προβλήματος της δικής μας υπηρεσίας.</li>
+                    <li><strong>Μετά τη λήξη της συνδρομής</strong> η εφαρμογή κλειδώνει. Μπορείτε να ζητήσετε τα αρχεία σας στο <a href="mailto:hygieneprohellas@gmail.com">hygieneprohellas@gmail.com</a> μέσα σε <strong>30 ημέρες</strong> από τη λήξη, χωρίς χρέωση. Μετά από το διάστημα αυτό η εταιρεία δεν υποχρεούται να τα αποστείλει.</li>
+                </ul>
+                <p style="background: #e7f3ff; padding: 15px; border-radius: 8px; border-left: 4px solid #2196f3; margin-top: 15px;">
+                    💡 Σας συνιστούμε να κατεβάζετε τακτικά τα αρχεία σας και οπωσδήποτε πριν από τη λήξη της συνδρομής. Η φύλαξη των αρχείων για τους ελέγχους (π.χ. ΕΦΕΤ) είναι ευθύνη της επιχείρησης.
+                </p>
+                
+                <h3 style="color: #667eea; margin-top: 25px;">7. Διακοπή Υπηρεσίας</h3>
                 <p>Η εταιρεία διατηρεί το δικαίωμα να διακόψει την πρόσβαση σε περίπτωση:</p>
                 <ul style="margin-left: 20px;">
                     <li>Μη πληρωμής της συνδρομής</li>
@@ -11622,15 +11711,15 @@ if (temp >= minTemp && temp <= maxTemp) {
                     <li>Κακόβουλης χρήσης του συστήματος</li>
                 </ul>
                 
-                <h3 style="color: #667eea; margin-top: 25px;">7. Τροποποιήσεις Όρων</h3>
+                <h3 style="color: #667eea; margin-top: 25px;">8. Τροποποιήσεις Όρων</h3>
                 <p>Η εταιρεία διατηρεί το δικαίωμα να τροποποιήσει τους παρόντες όρους χρήσης. Οι αλλαγές τίθενται σε ισχύ με τη δημοσίευσή τους.</p>
                 
-                <h3 style="color: #667eea; margin-top: 25px;">8. Εφαρμοστέο Δίκαιο</h3>
+                <h3 style="color: #667eea; margin-top: 25px;">9. Εφαρμοστέο Δίκαιο</h3>
                 <p>Οι παρόντες όροι διέπονται από το Ελληνικό Δίκαιο. Αρμόδια δικαστήρια για οποιαδήποτε διαφορά είναι τα δικαστήρια της Θεσσαλονίκης.</p>
                 
-                <h3 style="color: #667eea; margin-top: 25px;">9. Επικοινωνία</h3>
+                <h3 style="color: #667eea; margin-top: 25px;">10. Επικοινωνία</h3>
                 <p>Για ερωτήσεις σχετικά με τους όρους χρήσης:<br>
-                <strong>Email:</strong> <a href="/cdn-cgi/l/email-protection" class="__cf_email__" data-cfemail="b8d0c1dfd1ddd6ddc8cad7d0ddd4d4d9cbf8dfd5d9d1d496dbd7d5">[email&#160;protected]</a><br>
+                <strong>Email:</strong> <a href="mailto:hygieneprohellas@gmail.com">hygieneprohellas@gmail.com</a><br>
                 <strong>Διεύθυνση:</strong> Καπετάν Γκόνη 13, Σταυρούπολη, Θεσσαλονίκη</p>
             </div>
             
@@ -11649,12 +11738,12 @@ if (temp >= minTemp && temp <= maxTemp) {
             </div>
             
             <div style="line-height: 1.8; color: #333; font-size: 14px;">
-                <p style="color: #666; margin-bottom: 20px;"><strong>Τελευταία ενημέρωση:</strong> Φεβρουάριος 2026</p>
+                <p style="color: #666; margin-bottom: 20px;"><strong>Τελευταία ενημέρωση:</strong> Δεκέμβριος 2026</p>
                 
                 <h3 style="color: #28a745; margin-top: 25px;">1. Υπεύθυνος Επεξεργασίας</h3>
                 <p><strong>ΚΑΜΠΑΚΟΣ Σ. - ΚΑΡΑΒΑΡΑ Α. Ο.Ε.</strong><br>
                 Καπετάν Γκόνη 13, Σταυρούπολη, Θεσσαλονίκη<br>
-                Email: <a href="/cdn-cgi/l/email-protection" class="__cf_email__" data-cfemail="cea6b7a9a7aba0abbebca1a6aba2a2afbd8ea9a3afa7a2e0ada1a3">[email&#160;protected]</a></p>
+                Email: <a href="mailto:hygieneprohellas@gmail.com">hygieneprohellas@gmail.com</a></p>
                 
                 <h3 style="color: #28a745; margin-top: 25px;">2. Δεδομένα που Συλλέγουμε</h3>
                 <p>Συλλέγουμε τα ακόλουθα δεδομένα που παρέχετε κατά τη χρήση της υπηρεσίας:</p>
@@ -11684,6 +11773,7 @@ if (temp >= minTemp && temp <= maxTemp) {
                 
                 <h3 style="color: #28a745; margin-top: 25px;">5. Ασφάλεια Δεδομένων</h3>
                 <p>Λαμβάνουμε τα κατάλληλα τεχνικά και οργανωτικά μέτρα για την προστασία των δεδομένων σας, συμπεριλαμβανομένης της κρυπτογράφησης κατά τη μεταφορά (HTTPS/SSL).</p>
+                <p>Για την προστασία της υπηρεσίας από κακόβουλη χρήση χρησιμοποιούμε την υπηρεσία Google reCAPTCHA, η οποία ελέγχει αυτόματα, χωρίς να σας ζητά τίποτα, ότι η σύνδεση γίνεται από τη δική μας εφαρμογή. Για τον έλεγχο αυτό η Google λαμβάνει τεχνικά στοιχεία της συσκευής και του browser σας.</p>
                 
                 <h3 style="color: #28a745; margin-top: 25px;">6. Δικαιώματα Χρήστη (GDPR)</h3>
                 <p>Έχετε τα ακόλουθα δικαιώματα:</p>
@@ -11694,24 +11784,24 @@ if (temp >= minTemp && temp <= maxTemp) {
                     <li><strong>Φορητότητα:</strong> Να λάβετε τα δεδομένα σας σε αναγνώσιμη μορφή</li>
                     <li><strong>Εναντίωση:</strong> Να αντιταχθείτε στην επεξεργασία</li>
                 </ul>
-                <p>Για άσκηση των δικαιωμάτων σας, επικοινωνήστε μαζί μας στο: <a href="/cdn-cgi/l/email-protection" class="__cf_email__" data-cfemail="ed85948a848883889d9f82858881818c9ead8a808c8481c38e8280">[email&#160;protected]</a></p>
+                <p>Για άσκηση των δικαιωμάτων σας, επικοινωνήστε μαζί μας στο: <a href="mailto:hygieneprohellas@gmail.com">hygieneprohellas@gmail.com</a></p>
                 
                 <h3 style="color: #28a745; margin-top: 25px;">7. Κοινοποίηση σε Τρίτους</h3>
                 <p><strong>Δεν πωλούμε, ενοικιάζουμε ή κοινοποιούμε</strong> τα δεδομένα σας σε τρίτους για εμπορικούς σκοπούς. Μπορεί να κοινοποιήσουμε δεδομένα μόνο:</p>
                 <ul style="margin-left: 20px;">
-                    <li>Σε παρόχους υπηρεσιών που λειτουργούν για λογαριασμό μας (π.χ. Firebase)</li>
+                    <li>Σε παρόχους υπηρεσιών που λειτουργούν για λογαριασμό μας (π.χ. Firebase, Google reCAPTCHA)</li>
                     <li>Όταν απαιτείται από το νόμο ή δικαστική απόφαση</li>
                 </ul>
                 
                 <h3 style="color: #28a745; margin-top: 25px;">8. Cookies</h3>
-                <p>Η υπηρεσία χρησιμοποιεί μόνο τεχνικά απαραίτητα cookies για τη λειτουργία της (localStorage). <strong>Δεν χρησιμοποιούμε cookies παρακολούθησης ή διαφημιστικά cookies.</strong></p>
+                <p>Η υπηρεσία χρησιμοποιεί μόνο τεχνικά απαραίτητα cookies για τη λειτουργία της (localStorage). <strong>Δεν χρησιμοποιούμε cookies παρακολούθησης ή διαφημιστικά cookies.</strong> Η υπηρεσία Google reCAPTCHA μπορεί να χρησιμοποιεί δικά της cookies αποκλειστικά για λόγους ασφαλείας.</p>
                 
                 <h3 style="color: #28a745; margin-top: 25px;">9. Αλλαγές στην Πολιτική</h3>
                 <p>Διατηρούμε το δικαίωμα να τροποποιήσουμε την παρούσα πολιτική. Οι αλλαγές θα δημοσιεύονται στην εφαρμογή.</p>
                 
                 <h3 style="color: #28a745; margin-top: 25px;">10. Επικοινωνία</h3>
                 <p>Για ερωτήσεις σχετικά με την προστασία δεδομένων:<br>
-                <strong>Email:</strong> <a href="/cdn-cgi/l/email-protection" class="__cf_email__" data-cfemail="7a12031d131f141f0a0815121f16161b093a1d171b131654191517">[email&#160;protected]</a><br>
+                <strong>Email:</strong> <a href="mailto:hygieneprohellas@gmail.com">hygieneprohellas@gmail.com</a><br>
                 <strong>Διεύθυνση:</strong> Καπετάν Γκόνη 13, Σταυρούπολη, Θεσσαλονίκη</p>
             </div>
             
@@ -11972,6 +12062,11 @@ if (temp >= minTemp && temp <= maxTemp) {
         </div>
         <div id="firebaseStatus" style="margin-top: 8px; font-size: 11px;">
             <span id="firebaseIndicator" style="color: #ffa500;">☁️ Firebase: Αναμονή...</span>
+        </div>
+        <div id="recaptchaNotice" style="margin-top: 6px; font-size: 10px; color: #95a5a6;">
+            🛡️ Προστατεύεται από Google reCAPTCHA ·
+            <a href="https://policies.google.com/privacy" target="_blank" rel="noopener" style="color: #95a5a6;">Απόρρητο</a> ·
+            <a href="https://policies.google.com/terms" target="_blank" rel="noopener" style="color: #95a5a6;">Όροι</a>
         </div>
     </footer>
 
