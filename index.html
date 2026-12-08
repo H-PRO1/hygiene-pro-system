@@ -1,5 +1,6 @@
 <!DOCTYPE html>
-<!-- HYGIENE PRO CUSTOMER APP v10.3.20 -->
+<!-- HYGIENE PRO CUSTOMER APP v10.3.21 -->
+<!-- v10.3.21: (1) ΔΙΟΡΘΩΣΗ αυτόματης ανανέωσης από το CRM (πριν: άδεια οθόνη - έλειπε η decodeData). (2) Επωνυμία ΜΟΝΟ από το CRM για πελάτες με 1 κατάστημα (κλειδωμένη σε Στήσιμο/Ρυθμίσεις). (3) Ρυθμίσεις: η Επωνυμία φαίνεται (ήταν άδεια - ίδιο id με το Στήσιμο). Ιερές συναρτήσεις αμετάβλητες -->
 <!-- v10.3.20: ΣΤΑΔΙΟ 2 ΑΣΦΑΛΕΙΑΣ - App Check («πορτιέρης», Google reCAPTCHA) σε ΠΑΡΑΚΟΛΟΥΘΗΣΗ με ζώνη ασφαλείας (αν η Google δεν απαντά, όλα δουλεύουν όπως πριν) + ενημέρωση Πολιτικής Απορρήτου/υποσέλιδου + διόρθωση email στους Όρους/Απόρρητο + Όροι Χρήσης: νέα ενότητα 6 «Πρόσβαση στις Καταγραφές σας» (δωρεάν κατέβασμα μόνοι σας, 20 € + ΦΠΑ αν τα στείλουμε εμείς, 30 ημέρες μετά τη λήξη). Ιερές συναρτήσεις αμετάβλητες -->
 <!-- v10.3.19: ΑΡΧΕΙΟ 3 ΕΤΩΝ ΕΦΕΤ - το αρχείο (backups) κρατιέται 36 μήνες (πριν 24) + το φίλτρο Από-Έως βλέπει έως 36 μήνες πίσω. Ιερές συναρτήσεις αμετάβλητες -->
 <!-- v10.3.18: FIX ΔΙΠΛΩΝ - Η συσκευή κρατάει 13 μήνες (το checkAndRecord κοιτάει 365 μέρες), επιδιόρθωση ξαναγραμμένων μερών από το αρχείο, αρχείο χωρίς διπλά, αρχείο 24 μηνών, HTML backup μόνο σε διαγραφή -->
@@ -14,7 +15,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hygiene Pro System v10.3.20</title>
+    <title>Hygiene Pro System v10.3.21</title>
     
     <!-- LZ-String Compression Library -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
@@ -30,7 +31,7 @@
     <!-- v10.3.14: AUTO-CACHE-CLEAR - Καθαρίζει cache όταν αλλάζει η έκδοση -->
     <script>
         (function() {
-            const CURRENT_VERSION = '10.3.20';
+            const CURRENT_VERSION = '10.3.21';
             const STORED_VERSION = localStorage.getItem('hygiene_app_version');
 
             if (STORED_VERSION !== CURRENT_VERSION) {
@@ -1212,6 +1213,7 @@
                     <div class="form-group">
                         <label class="form-label">Όνομα Καταστήματος:</label>
                         <input type="text" id="businessName" class="form-input" placeholder="π.χ. Κρεοπωλείο Γιάννη, Ζαχαροπλαστείο Marina" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 6px;">
+                        <small id="businessNameLockNote" style="display: none; color: #666; margin-top: 6px;">🔒 Η επωνυμία έρχεται αυτόματα από τη συνδρομή σας. Για αλλαγή επικοινωνήστε με την H-PRO.</small>
                     </div>
 
                     <!-- Recording Times Selection -->
@@ -1912,7 +1914,8 @@
                 <div style="max-width: 600px;">
                     <div class="form-group">
                         <label class="form-label">Επωνυμία Επιχείρησης</label>
-                        <input type="text" id="businessName" class="form-input" placeholder="π.χ. ΚΡΕΟΠΩΛΕΙΟ ΠΑΠΑΔΟΠΟΥΛΟΣ">
+                        <input type="text" id="settingsBusinessName" class="form-input" placeholder="π.χ. ΚΡΕΟΠΩΛΕΙΟ ΠΑΠΑΔΟΠΟΥΛΟΣ">
+                        <small id="settingsBusinessNameNote" style="display: none; color: #666;">🔒 Η επωνυμία έρχεται αυτόματα από τη συνδρομή σας. Για αλλαγή επικοινωνήστε με την H-PRO.</small>
                     </div>
                     
                     <div class="form-group">
@@ -2370,6 +2373,83 @@
         }
 
         // ✅ v10.3.14: FAST VERSION - No retries, timeout 3 seconds
+        // ==================== v10.3.21: ΕΠΩΝΥΜΙΑ ΑΠΟ CRM + ΑΝΑΓΝΩΣΗ ΚΩΔΙΚΟΥ ΑΝΑΝΕΩΣΗΣ ====================
+        // Πελάτης με 1 κατάστημα; (με πολλά καταστήματα κάθε κατάστημα κρατά το δικό του όνομα - όπως πριν)
+        function hpIsSingleStore() {
+            return !(systemData.license && (parseInt(systemData.license.storeCount) || 1) > 1);
+        }
+        // Η επωνυμία όπως είναι στο CRM / στον κωδικό
+        function hpLicenseName() {
+            return String((systemData.license && systemData.license.businessName) || '').trim();
+        }
+        // Στο άνοιγμα: αν το CRM έχει άλλη επωνυμία, την περνάμε παντού (μόνο 1 κατάστημα, μόνο αν δεν είναι κενή)
+        function hpApplyCrmName(crmName) {
+            try {
+                const name = String(crmName || '').trim();
+                if (!name || !systemData.license || !hpIsSingleStore()) return false;
+                if (!systemData.businessInfo) systemData.businessInfo = {};
+                if (systemData.license.businessName === name && systemData.businessInfo.name === name) return false;
+                console.log('🏷️ [v10.3.21] Επωνυμία από το CRM:', name, '(πριν:', systemData.businessInfo.name, '/', systemData.license.businessName, ')');
+                systemData.license.businessName = name;
+                systemData.businessInfo.name = name;
+                if (!Array.isArray(systemData.license.storeNames) || systemData.license.storeNames.length <= 1) systemData.license.storeNames = [name];
+                if (typeof multiStoreConfig !== 'undefined' && !multiStoreConfig.enabled) multiStoreConfig.storeNames = [name];
+                saveData();
+                return true;
+            } catch (e) {
+                console.warn('⚠️ [v10.3.21] Επωνυμία από CRM - παράλειψη:', e && e.message);
+                return false;
+            }
+        }
+        // Ανάγνωση νέου κωδικού (ανανέωση) - ΙΔΙΟΣ τρόπος με την πρώτη ενεργοποίηση (validateAndActivateLicense).
+        // Επιστρέφει null αν ο κωδικός δεν διαβάζεται, είναι για ΑΛΛΟ τηλέφωνο ή έχει ήδη λήξει → τότε κλείδωμα όπως πριν.
+        function hpReadRenewalCode(key) {
+            try {
+                const code = String(key || '').trim();
+                const parts = code.split('-');
+                if (parts.length !== 3) return null;
+                const decrypted = decryptData(parts[0], 'HygienePro2025SecretKey!@#');
+                if (!decrypted) return null;
+                const dataParts = decrypted.split('|');
+                if (dataParts.length < 4) return null;
+                const [businessName, phone, packageType, expiryDateStr] = dataParts;
+                const currentPhone = String((systemData.license && systemData.license.phone) || '').replace(/\D/g, '');
+                if (!currentPhone || String(phone || '').replace(/\D/g, '') !== currentPhone) {
+                    console.warn('⚠️ [v10.3.21] Ο νέος κωδικός είναι για άλλο τηλέφωνο - δεν εφαρμόζεται');
+                    return null;
+                }
+                const expiryDate = new Date(expiryDateStr);
+                if (isNaN(expiryDate.getTime()) || expiryDate < new Date()) {
+                    console.warn('⚠️ [v10.3.21] Ο νέος κωδικός έχει ήδη λήξει - δεν εφαρμόζεται');
+                    return null;
+                }
+                let storeCount = 1;
+                if (dataParts.length >= 5 && dataParts[4].startsWith('stores:')) storeCount = parseInt(dataParts[4].replace('stores:', '')) || 1;
+                const packageNames = { 'demo': 'DEMO', 'monthly': 'Μηνιαίο', 'quarterly': 'Τρίμηνο', 'biannual': 'Εξάμηνο', 'annual': 'Ετήσιο', 'lifetime': 'Lifetime' };
+                return { key: code, businessName: businessName, packageType: packageType,
+                         typeLabel: packageNames[packageType] || String(packageType || '').toUpperCase(),
+                         expiryDate: expiryDate, storeCount: storeCount };
+            } catch (e) {
+                console.warn('⚠️ [v10.3.21] Ο νέος κωδικός δεν διαβάστηκε:', e && e.message);
+                return null;
+            }
+        }
+        // Στήσιμο βήμα 2: «Όνομα Καταστήματος» = επωνυμία CRM, κλειδωμένο (μόνο 1 κατάστημα)
+        function hpLockSetupName() {
+            try {
+                const el = document.getElementById('businessName');
+                const note = document.getElementById('businessNameLockNote');
+                if (!el) return;
+                const lock = hpIsSingleStore() && !!hpLicenseName();
+                if (lock) el.value = hpLicenseName();
+                el.readOnly = lock;
+                el.style.background = lock ? '#eef0f3' : '';
+                el.style.color = lock ? '#555' : '';
+                if (note) note.style.display = lock ? 'block' : 'none';
+            } catch (e) {}
+        }
+        // ==================== END v10.3.21 ====================
+
         async function checkLicenseInCRMByPhone(phoneNumber) {
             if (!db) {
                 console.log('⚠️ [v10.3.14] No Firebase - offline mode');
@@ -2400,7 +2480,7 @@
                         return { exists: true, suspended: true, isDemo: false };
                     }
                     console.log('✅ Customer found!');
-                    return { exists: true, suspended: false, isDemo: customer.isDemo === true };
+                    return { exists: true, suspended: false, isDemo: customer.isDemo === true, companyName: customer.companyName || '' };   // v10.3.21: + επωνυμία
                 }
 
                 // Not found - allow anyway (network might be bad)
@@ -4708,6 +4788,9 @@
                     console.log('🏷️ Customer is marked as DEMO');
                 }
 
+                // ✅ v10.3.21: Η επωνυμία έρχεται ΜΟΝΟ από το CRM (πελάτες με 1 κατάστημα)
+                hpApplyCrmName(crmStatus.companyName);
+
                 // Register this session
                 await registerSession();
             }
@@ -4724,43 +4807,21 @@
                     // ☁️ Check if CRM has a renewed license before locking
                     if (firebaseReady) {
                         const renewedCustomer = await checkForRenewalInFirebase();
-                        if (renewedCustomer && renewedCustomer.licenseCode) {
+                        // ✅ v10.3.21: ο νέος κωδικός διαβάζεται με τον ΙΔΙΟ τρόπο με την πρώτη ενεργοποίηση
+                        // (πριν: έλειπε η decodeData → σφάλμα → άδεια οθόνη). Μόνο ίδιο τηλέφωνο + μη ληγμένος, αλλιώς κλείδωμα όπως πριν.
+                        const renewal = (renewedCustomer && renewedCustomer.licenseCode) ? hpReadRenewalCode(renewedCustomer.licenseCode) : null;
+                        if (renewal) {
                             console.log('🔄 Auto-renewal found! Applying new license...');
-                            
-                            // Parse the new license code (same logic as validateAndActivateLicense)
-                            const newKey = renewedCustomer.licenseCode;
-                            const parts = newKey.split('-');
-                            const salt = parts[parts.length - 1];
-                            const dateCode = parts[parts.length - 2];
-                            const encoded = parts.slice(0, -2).join('-');
-                            
-                            // Decode expiry date
-                            const month = parseInt(dateCode.substring(0, 2));
-                            const day = parseInt(dateCode.substring(2, 4));
-                            const currentYear = new Date().getFullYear();
-                            const newExpiryDate = new Date(currentYear, month - 1, day);
-                            if (newExpiryDate < today) {
-                                newExpiryDate.setFullYear(currentYear + 1);
-                            }
-                            
-                            // Decode package type
-                            const decoded = decodeData(encoded, salt);
-                            const pipeIndex = decoded.lastIndexOf('|');
-                            const metaPart = decoded.substring(pipeIndex + 1);
-                            const packageCode = metaPart.split(':')[0];
-                            const packageMap = { 'D': 'demo', 'M': 'monthly', 'Q': 'quarterly', 'B': 'biannual', 'A': 'annual', 'L': 'lifetime' };
-                            const packageType = packageMap[packageCode] || 'monthly';
-                            
-                            // Decode store count
-                            let storeCount = 1;
-                            if (metaPart.includes(':S')) {
-                                storeCount = parseInt(metaPart.split(':S')[1]) || 1;
-                            }
+                            const newKey = renewal.key;
+                            const newExpiryDate = renewal.expiryDate;
+                            // Τα καταστήματα ΔΕΝ αλλάζουν αυτόματα (ασφάλεια για τα δεδομένα κάθε καταστήματος)
+                            const storeCount = parseInt(systemData.license.storeCount) || 1;
+                            if (renewal.storeCount !== storeCount) console.warn('⚠️ [v10.3.21] Ο νέος κωδικός έχει', renewal.storeCount, 'καταστήματα - κρατάμε', storeCount);
                             
                             // Update license - ONLY license data, nothing else
                             systemData.license = {
                                 key: newKey,
-                                type: packageType.toUpperCase(),
+                                type: renewal.typeLabel,
                                 businessName: systemData.license.businessName,
                                 phone: systemData.license.phone,
                                 activated: new Date().toISOString(),
@@ -5681,7 +5742,8 @@
             console.log('💾 [v8.18] Saving Step 2 settings...');
             
             // Get business name
-            const businessName = document.getElementById('businessName').value.trim();
+            // v10.3.21: με 1 κατάστημα η επωνυμία είναι ΠΑΝΤΑ αυτή του CRM
+            const businessName = (hpIsSingleStore() && hpLicenseName()) ? hpLicenseName() : document.getElementById('businessName').value.trim();
             if (!businessName) {
                 alert('⚠️ Παρακαλώ εισάγετε όνομα καταστήματος');
                 return false;
@@ -5864,6 +5926,7 @@
             if (step === 2 && !systemData.businessTypes) {
                 initializeBusinessTypes();
             }
+            if (step === 2) hpLockSetupName();   // v10.3.21: επωνυμία από το CRM, κλειδωμένη (1 κατάστημα)
             
             document.querySelectorAll('.wizard-step').forEach(s => s.classList.remove('active'));
             document.getElementById(`step${step}`).classList.add('active');
@@ -8048,7 +8111,14 @@ if (temp >= minTemp && temp <= maxTemp) {
 
         function loadSettingsFields() {
             // Load saved settings into the form fields
-            document.getElementById('businessName').value = systemData.businessInfo.name || '';
+            // v10.3.21: σωστό πεδίο (πριν γέμιζε το κρυφό πεδίο του Στησίματος) + κλείδωμα με 1 κατάστημα
+            const hpSetName = document.getElementById('settingsBusinessName');
+            const hpSetLock = hpIsSingleStore() && !!hpLicenseName();
+            hpSetName.value = hpSetLock ? hpLicenseName() : (systemData.businessInfo.name || '');
+            hpSetName.readOnly = hpSetLock;
+            hpSetName.style.background = hpSetLock ? '#eef0f3' : '';
+            hpSetName.style.color = hpSetLock ? '#555' : '';
+            document.getElementById('settingsBusinessNameNote').style.display = hpSetLock ? 'block' : 'none';
             document.getElementById('businessPhone').value = systemData.businessInfo.phone || '';
             document.getElementById('businessAddress').value = systemData.businessInfo.address || '';
             document.getElementById('businessAFM').value = systemData.businessInfo.afm || '';
@@ -8057,7 +8127,15 @@ if (temp >= minTemp && temp <= maxTemp) {
         }
 
         function saveSettings() {
-            systemData.businessInfo.name = document.getElementById('businessName').value;
+            // v10.3.21: με 1 κατάστημα η επωνυμία ΔΕΝ αλλάζει από εδώ (έρχεται από το CRM)
+            if (!(hpIsSingleStore() && hpLicenseName())) {
+                const settingsName = document.getElementById('settingsBusinessName').value.trim();
+                if (!settingsName) {
+                    alert('⚠️ Η Επωνυμία Επιχείρησης δεν μπορεί να είναι κενή.');
+                    return;
+                }
+                systemData.businessInfo.name = settingsName;
+            }
             systemData.businessInfo.phone = document.getElementById('businessPhone').value;
             systemData.businessInfo.address = document.getElementById('businessAddress').value;
             systemData.businessInfo.afm = document.getElementById('businessAFM').value;
