@@ -1,5 +1,6 @@
 <!DOCTYPE html>
-<!-- HYGIENE PRO CUSTOMER APP v10.3.21 -->
+<!-- HYGIENE PRO CUSTOMER APP v10.3.22 -->
+<!-- v10.3.22: (1) Καινούργια συσκευή με δεδομένα στο cloud: όχι πια λευκή οθόνη. (2) «Μία συσκευή»: το σημάδι της ενεργής συσκευής δεν σβήνεται πια σε κάθε αποθήκευση· η παλιά συσκευή κλειδώνει και σταματά να γράφει στο cloud. (3) Νέος πελάτης: όχι λάθος μήνυμα «δεδομένα φορτώθηκαν». Ιερές συναρτήσεις ίδιες. -->
 <!-- v10.3.21: (1) ΔΙΟΡΘΩΣΗ αυτόματης ανανέωσης από το CRM (πριν: άδεια οθόνη - έλειπε η decodeData). (2) Επωνυμία ΜΟΝΟ από το CRM για πελάτες με 1 κατάστημα (κλειδωμένη σε Στήσιμο/Ρυθμίσεις). (3) Ρυθμίσεις: η Επωνυμία φαίνεται (ήταν άδεια - ίδιο id με το Στήσιμο). Ιερές συναρτήσεις αμετάβλητες -->
 <!-- v10.3.20: ΣΤΑΔΙΟ 2 ΑΣΦΑΛΕΙΑΣ - App Check («πορτιέρης», Google reCAPTCHA) σε ΠΑΡΑΚΟΛΟΥΘΗΣΗ με ζώνη ασφαλείας (αν η Google δεν απαντά, όλα δουλεύουν όπως πριν) + ενημέρωση Πολιτικής Απορρήτου/υποσέλιδου + διόρθωση email στους Όρους/Απόρρητο + Όροι Χρήσης: νέα ενότητα 6 «Πρόσβαση στις Καταγραφές σας» (δωρεάν κατέβασμα μόνοι σας, 20 € + ΦΠΑ αν τα στείλουμε εμείς, 30 ημέρες μετά τη λήξη). Ιερές συναρτήσεις αμετάβλητες -->
 <!-- v10.3.19: ΑΡΧΕΙΟ 3 ΕΤΩΝ ΕΦΕΤ - το αρχείο (backups) κρατιέται 36 μήνες (πριν 24) + το φίλτρο Από-Έως βλέπει έως 36 μήνες πίσω. Ιερές συναρτήσεις αμετάβλητες -->
@@ -15,7 +16,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hygiene Pro System v10.3.21</title>
+    <title>Hygiene Pro System v10.3.22</title>
     
     <!-- LZ-String Compression Library -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
@@ -31,7 +32,7 @@
     <!-- v10.3.14: AUTO-CACHE-CLEAR - Καθαρίζει cache όταν αλλάζει η έκδοση -->
     <script>
         (function() {
-            const CURRENT_VERSION = '10.3.21';
+            const CURRENT_VERSION = '10.3.22';
             const STORED_VERSION = localStorage.getItem('hygiene_app_version');
 
             if (STORED_VERSION !== CURRENT_VERSION) {
@@ -2673,6 +2674,7 @@
 
         // Show device locked overlay (when another device takes over)
         function showDeviceLocked() {
+            window.hpDeviceLocked = true;   // v10.3.22: από εδώ και πέρα αυτή η συσκευή δεν γράφει στο cloud
             // Prevent duplicate overlays
             if (document.getElementById('deviceLockedOverlay')) return;
             
@@ -2700,6 +2702,7 @@
         // 🗜️ v10.3.14: ΣΥΜΠΙΕΣΗ - LZ-String compression (~90% μείωση μεγέθους)
         async function saveToFirebase() {
             if (!db || !customerDocId) return;
+            if (window.hpDeviceLocked) return;   // v10.3.22: άνοιξε άλλη συσκευή - αυτή δεν γράφει πια στο cloud
 
             // 🛡️ v10.0.6 PROTECTION: ΠΟΤΕ μην κάνεις save κενά δεδομένα!
             if (!systemData.equipment || systemData.equipment.length === 0) {
@@ -2750,13 +2753,23 @@
                 console.log(`🗜️ [v10.3.14] Compression: ${(originalSize/1024).toFixed(0)}KB → ${(compressedSize/1024).toFixed(0)}KB (${reduction}% reduction)`);
 
                 // Αποθήκευση συμπιεσμένων δεδομένων με flag
-                await db.collection('store_data').doc(customerDocId).set({
+                const hpPayload = {
                     compressed: true,
                     data: compressed,
                     lastSync: new Date().toISOString(),
                     originalSize: originalSize,
                     compressedSize: compressedSize
-                });
+                };
+                // v10.3.22: «μία συσκευή» - πριν, αυτή η εγγραφή έσβηνε το σημάδι της ενεργής συσκευής.
+                // Τώρα: αν άνοιξε άλλη συσκευή, αυτή κλειδώνει και ΔΕΝ γράφει· αλλιώς γράφει και το σημάδι της.
+                if (currentSessionId) {
+                    const hpStillMine = await checkSessionValid();
+                    if (!hpStillMine) { showDeviceLocked(); return; }
+                    hpPayload.activeSession = currentSessionId;
+                    hpPayload.lastDevice = navigator.userAgent.substring(0, 100);
+                    hpPayload.lastActive = new Date().toISOString();
+                }
+                await db.collection('store_data').doc(customerDocId).set(hpPayload);
 
                 console.log('☁️ [v10.3.14] Compressed backup saved to Firebase');
             } catch (e) {
@@ -4561,7 +4574,8 @@
                 const hasCloudData = await loadFromFirebaseAlways();
                 if (hasCloudData) {
                     console.log('✅ [v10.3.5] Existing data loaded from Firebase - no setup needed!');
-                    showNotification('☁️ Τα δεδομένα σας φορτώθηκαν από το cloud!');
+                    // v10.3.22: χωρίς μήνυμα εδώ - το κουτί υπάρχει πάντα (το φτιάχνει το session) ακόμα κι αν δεν έχει δεδομένα·
+                    // όποιος έχει δεδομένα βλέπει «Ενεργοποίηση επιτυχής! ☁️ Τα δεδομένα σας φορτώθηκαν!» παρακάτω.
                 }
             }
 
@@ -4592,9 +4606,11 @@
             // ✅ v10.3.5: If data was loaded from Firebase, go to dashboard instead of setup
             if (systemData.setupComplete && systemData.equipment && systemData.equipment.length > 0) {
                 console.log('✅ [v10.3.5] Data exists - going to dashboard');
-                document.getElementById('mainDashboard').classList.add('active');
-                initializeDashboard();
+                // v10.3.22: πριν έμενε ΛΕΥΚΗ οθόνη ('mainDashboard' και initializeDashboard δεν υπάρχουν).
+                // Τώρα: μήνυμα και κανονικό άνοιγμα της εφαρμογής (ίδιος δρόμος με κάθε άνοιγμα).
                 showNotification('✅ Ενεργοποίηση επιτυχής! ☁️ Τα δεδομένα σας φορτώθηκαν!');
+                location.reload();
+                return;
             } else if (multiStoreConfig.enabled) {
                 showStoreSelectorModal();
                 showNotification('✅ Ενεργοποίηση επιτυχής!' + ' 🏪 Καταστήματα: ' + storeCount);
