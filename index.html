@@ -1,5 +1,6 @@
 <!DOCTYPE html>
-<!-- HYGIENE PRO CUSTOMER APP v10.3.24 -->
+<!-- HYGIENE PRO CUSTOMER APP v10.3.25 -->
+<!-- v10.3.25: Στήσιμο - στο Βήμα 2 ο τεχνικός τσεκάρει τους χώρους καθαριότητας του τύπου καταστήματος (πριν: 4 γενικοί). Μόνο για καινούργιο Στήσιμο· υπάρχουσες ρυθμίσεις/καταγραφές δεν αγγίζονται. Το «ΣΥΝΕΧΕΙΑ» του Βήματος 2 δεν προχωράει αν λείπει κάτι. Ιερές ίδιες. -->
 <!-- v10.3.24: Παρουσία - «Μέσα τώρα» όσο η εφαρμογή είναι ανοιχτή (και πίσω από άλλο παράθυρο)· «κλειστή» μόνο όταν κλείνει. Ιερές ίδιες. -->
 <!-- v10.3.23: Στάδιο 3 - η εφαρμογή διαβάζει πρώτα την «κάρτα άδειας» (licenses/τηλέφωνο), αλλιώς τον παλιό τρόπο. Παρουσία: ενημερώνει το CRM αν είναι ανοιχτή και πότε άνοιξε τελευταία φορά (presence/customer_τηλέφωνο). Ιερές συναρτήσεις ίδιες. -->
 <!-- v10.3.22: (1) Καινούργια συσκευή με δεδομένα στο cloud: όχι πια λευκή οθόνη. (2) «Μία συσκευή»: το σημάδι της ενεργής συσκευής δεν σβήνεται πια σε κάθε αποθήκευση· η παλιά συσκευή κλειδώνει και σταματά να γράφει στο cloud. (3) Νέος πελάτης: όχι λάθος μήνυμα «δεδομένα φορτώθηκαν». Ιερές συναρτήσεις ίδιες. -->
@@ -18,7 +19,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hygiene Pro System v10.3.24</title>
+    <title>Hygiene Pro System v10.3.25</title>
     
     <!-- LZ-String Compression Library -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
@@ -34,7 +35,7 @@
     <!-- v10.3.14: AUTO-CACHE-CLEAR - Καθαρίζει cache όταν αλλάζει η έκδοση -->
     <script>
         (function() {
-            const CURRENT_VERSION = '10.3.24';
+            const CURRENT_VERSION = '10.3.25';
             const STORED_VERSION = localStorage.getItem('hygiene_app_version');
 
             if (STORED_VERSION !== CURRENT_VERSION) {
@@ -1321,9 +1322,16 @@
                         </div>
                     </div>
                     
+                    <!-- v10.3.25: Χώροι καθαριότητας του τύπου καταστήματος -->
+                    <div class="form-group" id="hpWizardCleaningBox" style="margin-top: 25px;">
+                        <label class="form-label">🧽 Χώροι Καθαριότητας:</label>
+                        <p style="color: #666; font-size: 0.85rem; margin-bottom: 15px;">Τσεκάρετε τους χώρους του καταστήματος (όπως στη Φόρμα Setup). Αλλάζουν και αργότερα από Καθαριότητα → ⚙️</p>
+                        <div id="hpWizardCleaningList" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px;"></div>
+                    </div>
+
                     <div style="margin-top: 30px; display: flex; gap: 10px;">
                         <button class="btn btn-secondary" onclick="nextStep(1)">← ΠΙΣΩ</button>
-                        <button class="btn btn-primary" onclick="saveStep2Settings(); nextStep(3)" style="flex: 1;">ΣΥΝΕΧΕΙΑ →</button>
+                        <button class="btn btn-primary" onclick="if (saveStep2Settings() !== false) nextStep(3)" style="flex: 1;">ΣΥΝΕΧΕΙΑ →</button>
                     </div>
                 </div>
                 
@@ -5820,6 +5828,80 @@
         // ==================== END v9.1 ====================
 
         // ✅ v8.18: Save Step 2 settings (name + custom recording times + cleaning times)
+        // ==================== v10.3.25: ΧΩΡΟΙ ΚΑΘΑΡΙΟΤΗΤΑΣ ΣΤΟ ΣΤΗΣΙΜΟ ====================
+        // Τρέχουν ΜΟΝΟ μέσα στο Στήσιμο. Πελάτης με ολοκληρωμένο Στήσιμο δεν περνάει ποτέ από εδώ.
+        let hpWizardCleaningMade = false;   // οι ρυθμίσεις καθαριότητας φτιάχτηκαν σε ΑΥΤΟ το Στήσιμο
+        let hpWizardCleaningChoice = [];    // οι χώροι που έχει τσεκάρει ο τεχνικός
+
+        // Υπάρχουν ήδη αληθινές ρυθμίσεις/καταγραφές καθαριότητας (π.χ. ήρθαν από το cloud); → τις κρατάμε
+        function hpHasExistingCleaning() {
+            if (hpWizardCleaningMade) return false;
+            const cs = systemData.cleaningSettings;
+            if (!cs) return false;
+            const hasItems = Array.isArray(cs.items) && cs.items.length > 0;
+            const hasRecords = Array.isArray(systemData.cleaning) && systemData.cleaning.length > 0;
+            return hasItems || hasRecords;
+        }
+
+        function hpWizardCleaningNames() {
+            const type = (systemData.businessInfo && systemData.businessInfo.businessType) || 'other';
+            return SUGGESTED_CLEANING_ITEMS[type] || SUGGESTED_CLEANING_ITEMS['other'];
+        }
+
+        function hpRenderWizardCleaningAreas() {
+            const list = document.getElementById('hpWizardCleaningList');
+            if (!list) return;
+            list.innerHTML = '';
+            if (hpHasExistingCleaning()) {
+                const note = document.createElement('div');
+                note.style.cssText = 'grid-column: 1 / -1; padding: 10px; background: #e7f3ff; border-radius: 6px; color: #1565c0;';
+                note.textContent = 'ℹ️ Υπάρχουν ήδη ρυθμίσεις καθαριότητας - μένουν όπως είναι.';
+                list.appendChild(note);
+                return;
+            }
+            const names = hpWizardCleaningNames();
+            hpWizardCleaningChoice = hpWizardCleaningChoice.filter(n => names.includes(n));
+            names.forEach(name => {
+                const label = document.createElement('label');
+                label.style.cssText = 'display: flex; align-items: center; gap: 8px; padding: 10px; background: #f8f9fa; border-radius: 6px; cursor: pointer;';
+                const cb = document.createElement('input');
+                cb.type = 'checkbox';
+                cb.className = 'hpWizardCleaningCheckbox';
+                cb.value = name;
+                cb.checked = hpWizardCleaningChoice.includes(name);
+                cb.addEventListener('change', hpReadWizardCleaningChoice);
+                label.appendChild(cb);
+                label.appendChild(document.createTextNode(' ' + name));
+                list.appendChild(label);
+            });
+        }
+
+        function hpReadWizardCleaningChoice() {
+            const boxes = document.querySelectorAll('.hpWizardCleaningCheckbox');
+            if (boxes.length > 0) {
+                hpWizardCleaningChoice = Array.from(boxes).filter(cb => cb.checked).map(cb => cb.value);
+            }
+            return hpWizardCleaningChoice;
+        }
+
+        // Ίδια μορφή με το «💡 Προτεινόμενα Πεδία» της Καθαριότητας (addSuggestedCleaningItem)
+        function hpMakeWizardCleaningSettings(names, time) {
+            const defaultResponsible = systemData.businessInfo?.owner || '';
+            const items = names.map(name => {
+                const efetData = getEfetDataForItem(name);
+                return {
+                    name,
+                    time: time,
+                    product: efetData.defaultProduct,
+                    method: efetData.method,
+                    frequency: efetData.frequency,
+                    responsible: defaultResponsible
+                };
+            });
+            return { items: items, fields: items.map(i => i.name), autoTickHours: [time] };
+        }
+        // ==================== END v10.3.25 ====================
+
         function saveStep2Settings() {
             console.log('💾 [v8.18] Saving Step 2 settings...');
             
@@ -5848,6 +5930,14 @@
                 alert('⚠️ Παρακαλώ επιλέξτε ώρα καθαρισμού');
                 return false;
             }
+
+            // v10.3.25: χώροι καθαριότητας (μόνο όταν θα φτιαχτούν τώρα νέες ρυθμίσεις)
+            const hpKeepCleaning = hpHasExistingCleaning();
+            const hpAreas = hpReadWizardCleaningChoice();
+            if (!hpKeepCleaning && hpAreas.length === 0) {
+                alert('⚠️ Παρακαλώ επιλέξτε τουλάχιστον έναν χώρο καθαριότητας');
+                return false;
+            }
             
             // ✅ SAVE TO systemData
             systemData.businessInfo.type = 'custom';
@@ -5856,11 +5946,11 @@
             systemData.businessInfo.recordingTimes = [...recordingTimes];
             
             // Initialize cleaning settings if needed
-            if (!systemData.cleaningSettings) {
-                systemData.cleaningSettings = {
-                    fields: ['Γενικός Καθαρισμός', 'Απολύμανση', 'Βιτρίνες', 'Εργαλεία'],
-                    autoTickHours: []
-                };
+            // v10.3.25: καινούργιο Στήσιμο → οι χώροι που τσέκαρε ο τεχνικός (πριν: 4 γενικοί).
+            //           Αν ο πελάτης έχει ήδη ρυθμίσεις ή καταγραφές καθαριότητας → ΔΕΝ αγγίζονται.
+            if (!hpKeepCleaning) {
+                systemData.cleaningSettings = hpMakeWizardCleaningSettings(hpAreas, cleaningTime);
+                hpWizardCleaningMade = true;
             }
             systemData.cleaningSettings.autoTickHours = [cleaningTime];
             
@@ -6009,6 +6099,7 @@
                 initializeBusinessTypes();
             }
             if (step === 2) hpLockSetupName();   // v10.3.21: επωνυμία από το CRM, κλειδωμένη (1 κατάστημα)
+            if (step === 2) hpRenderWizardCleaningAreas();   // v10.3.25: χώροι καθαριότητας του τύπου
             
             document.querySelectorAll('.wizard-step').forEach(s => s.classList.remove('active'));
             document.getElementById(`step${step}`).classList.add('active');
