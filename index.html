@@ -1,5 +1,6 @@
 <!DOCTYPE html>
-<!-- HYGIENE PRO CUSTOMER APP v10.3.22 -->
+<!-- HYGIENE PRO CUSTOMER APP v10.3.23 -->
+<!-- v10.3.23: Στάδιο 3 - η εφαρμογή διαβάζει πρώτα την «κάρτα άδειας» (licenses/τηλέφωνο), αλλιώς τον παλιό τρόπο. Παρουσία: ενημερώνει το CRM αν είναι ανοιχτή και πότε άνοιξε τελευταία φορά (presence/customer_τηλέφωνο). Ιερές συναρτήσεις ίδιες. -->
 <!-- v10.3.22: (1) Καινούργια συσκευή με δεδομένα στο cloud: όχι πια λευκή οθόνη. (2) «Μία συσκευή»: το σημάδι της ενεργής συσκευής δεν σβήνεται πια σε κάθε αποθήκευση· η παλιά συσκευή κλειδώνει και σταματά να γράφει στο cloud. (3) Νέος πελάτης: όχι λάθος μήνυμα «δεδομένα φορτώθηκαν». Ιερές συναρτήσεις ίδιες. -->
 <!-- v10.3.21: (1) ΔΙΟΡΘΩΣΗ αυτόματης ανανέωσης από το CRM (πριν: άδεια οθόνη - έλειπε η decodeData). (2) Επωνυμία ΜΟΝΟ από το CRM για πελάτες με 1 κατάστημα (κλειδωμένη σε Στήσιμο/Ρυθμίσεις). (3) Ρυθμίσεις: η Επωνυμία φαίνεται (ήταν άδεια - ίδιο id με το Στήσιμο). Ιερές συναρτήσεις αμετάβλητες -->
 <!-- v10.3.20: ΣΤΑΔΙΟ 2 ΑΣΦΑΛΕΙΑΣ - App Check («πορτιέρης», Google reCAPTCHA) σε ΠΑΡΑΚΟΛΟΥΘΗΣΗ με ζώνη ασφαλείας (αν η Google δεν απαντά, όλα δουλεύουν όπως πριν) + ενημέρωση Πολιτικής Απορρήτου/υποσέλιδου + διόρθωση email στους Όρους/Απόρρητο + Όροι Χρήσης: νέα ενότητα 6 «Πρόσβαση στις Καταγραφές σας» (δωρεάν κατέβασμα μόνοι σας, 20 € + ΦΠΑ αν τα στείλουμε εμείς, 30 ημέρες μετά τη λήξη). Ιερές συναρτήσεις αμετάβλητες -->
@@ -16,7 +17,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hygiene Pro System v10.3.22</title>
+    <title>Hygiene Pro System v10.3.23</title>
     
     <!-- LZ-String Compression Library -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
@@ -32,7 +33,7 @@
     <!-- v10.3.14: AUTO-CACHE-CLEAR - Καθαρίζει cache όταν αλλάζει η έκδοση -->
     <script>
         (function() {
-            const CURRENT_VERSION = '10.3.22';
+            const CURRENT_VERSION = '10.3.23';
             const STORED_VERSION = localStorage.getItem('hygiene_app_version');
 
             if (STORED_VERSION !== CURRENT_VERSION) {
@@ -2451,6 +2452,42 @@
         }
         // ==================== END v10.3.21 ====================
 
+        // ✅ v10.3.23 (Στάδιο 3): «κάρτα άδειας» licenses/{τηλέφωνο} - μόνο όσα χρειάζεται η εφαρμογή.
+        // Επιστρέφει { data } αν βρέθηκε · 'missing' αν δεν υπάρχει · 'timeout' αν δεν απάντησε σε 3 δευτ. · null σε άλλο σφάλμα (π.χ. κανόνες)
+        async function hpReadLicenseCard(phone) {
+            const clean = String(phone || '').replace(/\D/g, '');
+            if (!db || !clean) return null;
+            try {
+                const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), 3000));
+                const snap = await Promise.race([db.collection('licenses').doc(clean).get(), timeout]);
+                return snap.exists ? { data: snap.data() || {} } : 'missing';
+            } catch (e) {
+                return (e && e.message === 'Timeout') ? 'timeout' : null;
+            }
+        }
+
+        // ✅ v10.3.23: ΠΑΡΟΥΣΙΑ - το CRM βλέπει αν ο πελάτης είναι μέσα τώρα και πότε μπήκε τελευταία φορά
+        let hpPresenceTimer = null;
+        async function hpPresencePing(state) {
+            try {
+                if (!db || !customerDocId || window.hpDeviceLocked) return;
+                await db.collection('presence').doc(customerDocId).set({
+                    lastSeen: new Date().toISOString(),
+                    appVersion: String((document.title.match(/v(\d+(?:\.\d+)+)/) || [])[1] || localStorage.getItem('hygiene_app_version') || '').substring(0, 20),
+                    device: navigator.userAgent.substring(0, 100),
+                    phone: String(customerDocId).replace('customer_', '').substring(0, 15),
+                    state: state === 'closed' ? 'closed' : 'open'
+                });
+            } catch (e) { /* χωρίς σημασία για τον πελάτη */ }
+        }
+        function hpStartPresence() {
+            if (hpPresenceTimer) return;
+            hpPresencePing('open');
+            hpPresenceTimer = setInterval(() => { if (document.visibilityState !== 'hidden') hpPresencePing('open'); }, 4 * 60 * 1000);
+            document.addEventListener('visibilitychange', () => hpPresencePing(document.visibilityState === 'hidden' ? 'closed' : 'open'));
+            window.addEventListener('pagehide', () => hpPresencePing('closed'));
+        }
+
         async function checkLicenseInCRMByPhone(phoneNumber) {
             if (!db) {
                 console.log('⚠️ [v10.3.14] No Firebase - offline mode');
@@ -2463,6 +2500,18 @@
                 return { exists: true, suspended: false, isDemo: false };
             }
 
+            // ✅ v10.3.23: πρώτα η «κάρτα άδειας»· αν δεν υπάρχει / δεν επιτρέπεται → ο παλιός τρόπος από κάτω
+            const hpCard = await hpReadLicenseCard(cleanPhone);
+            if (hpCard && hpCard.data) {
+                const c = hpCard.data;
+                if (c.suspended) {
+                    return { exists: true, suspended: true, isDemo: false };
+                }
+                return { exists: true, suspended: false, isDemo: c.isDemo === true, companyName: c.companyName || '' };
+            }
+            if (hpCard === 'timeout') {
+                return { exists: true, suspended: false, isDemo: false };   // δεν απαντά - συνεχίζει κανονικά, όπως πριν
+            }
             try {
                 console.log('🔍 [v10.3.14] FAST CRM check:', cleanPhone);
 
@@ -2580,6 +2629,13 @@
 
                 console.log('🔍 [v10.3.9] Fast renewal check for phone:', currentPhone);
 
+                // ✅ v10.3.23: πρώτα η «κάρτα άδειας»· αν δεν δείχνει νέο κωδικό → ο παλιός τρόπος από κάτω (για όσο υπάρχει)
+                const hpCard = await hpReadLicenseCard(currentPhone);
+                if (hpCard && hpCard.data && hpCard.data.licenseCode && hpCard.data.licenseCode !== systemData.license.key) {
+                    return hpCard.data;
+                }
+                if (hpCard === 'timeout') return null;
+
                 // ✅ v10.3.9: WHERE query - πολύ πιο γρήγορο!
                 const snapshot = await db.collection('customers')
                     .where('phone', '==', currentPhone)
@@ -2610,6 +2666,13 @@
             try {
                 const cleanPhone = backupPhone.replace(/\D/g, '');
                 console.log('🔍 [v10.3.9] Fast search for backup phone:', cleanPhone);
+
+                // ✅ v10.3.23: πρώτα η «κάρτα άδειας»· αλλιώς ο παλιός τρόπος από κάτω (για όσο υπάρχει)
+                const hpCard = await hpReadLicenseCard(cleanPhone);
+                if (hpCard && hpCard.data && hpCard.data.licenseCode) {
+                    return hpCard.data;
+                }
+                if (hpCard === 'timeout') return null;
 
                 // ✅ v10.3.9: WHERE query - πολύ πιο γρήγορο!
                 const snapshot = await db.collection('customers')
@@ -2647,6 +2710,7 @@
                 }, { merge: true });
                 
                 console.log('📱 Session registered (took over):', currentSessionId);
+                hpStartPresence();   // v10.3.23
             } catch (e) {
                 console.log('⚠️ Session register error:', e);
             }
