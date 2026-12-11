@@ -1,19 +1,19 @@
 // ============================================
-// SIMPLE & EFFECTIVE SERVICE WORKER (v10.3.25)
+// SIMPLE & EFFECTIVE SERVICE WORKER (v10.3.26)
 // RULE: Never cache index.html - Always fresh!
 // ============================================
 
-const CACHE_NAME = 'hygiene-pro-v10.3.25';
+const CACHE_NAME = 'hygiene-pro-v10.3.26';
 
 // Install event
 self.addEventListener('install', event => {
-    console.log('🔧 [v10.3.25] SW installing...');
+    console.log('🔧 [v10.3.26] SW installing...');
     self.skipWaiting();
 });
 
 // Activate event - clean old caches
 self.addEventListener('activate', event => {
-    console.log('🚀 [v10.3.25] SW activating...');
+    console.log('🚀 [v10.3.26] SW activating...');
 
     event.waitUntil(
         caches.keys().then(cacheNames => {
@@ -27,7 +27,7 @@ self.addEventListener('activate', event => {
             );
         }).then(() => {
             self.clients.claim();
-            console.log('✅ [v10.3.25] SW activated');
+            console.log('✅ [v10.3.26] SW activated');
         })
     );
 });
@@ -51,13 +51,13 @@ self.addEventListener('fetch', event => {
             fetch(request, { cache: 'no-store' })
                 .then(response => {
                     if (response && response.status === 200) {
-                        console.log('🌐 [v10.3.25] Fresh index.html from network');
+                        console.log('🌐 [v10.3.26] Fresh index.html from network');
                         return response;
                     }
                     throw new Error('Bad response');
                 })
                 .catch(() => {
-                    console.log('⚠️ [v10.3.25] Offline - showing offline page');
+                    console.log('⚠️ [v10.3.26] Offline - showing offline page');
                     return new Response(
                         '<h1>⚠️ Offline</h1><p>Δεν μπορώ να συνδεθώ. Παρακαλώ δοκιμάστε αργότερα.</p>',
                         {
@@ -77,7 +77,7 @@ self.addEventListener('fetch', event => {
         caches.match(request).then(response => {
             // Found in cache - return it
             if (response) {
-                console.log('📦 [v10.3.25] Cached:', request.url);
+                console.log('📦 [v10.3.26] Cached:', request.url);
                 return response;
             }
 
@@ -93,17 +93,17 @@ self.addEventListener('fetch', event => {
                     const cache = caches.open(CACHE_NAME);
                     cache.then(c => {
                         c.put(request, response.clone());
-                        console.log('💾 [v10.3.25] Cached:', request.url);
+                        console.log('💾 [v10.3.26] Cached:', request.url);
                     });
 
                     return response;
                 })
                 .catch(() => {
-                    console.log('⚠️ [v10.3.25] Offline - no cache for:', request.url);
+                    console.log('⚠️ [v10.3.26] Offline - no cache for:', request.url);
                     return new Response('Offline', { status: 503 });
                 });
         })
     );
 });
 
-console.log('✅ [v10.3.25] SIMPLE & EFFECTIVE Service Worker - index.html NEVER cached!');
+console.log('✅ [v10.3.26] SIMPLE & EFFECTIVE Service Worker - index.html NEVER cached!');
