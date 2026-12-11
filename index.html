@@ -1,6 +1,6 @@
 <!DOCTYPE html>
-<!-- HYGIENE PRO CUSTOMER APP v10.3.26 -->
-<!-- v10.3.26: λιγότερη κατανάλωση Firebase - έλεγχος «μία συσκευή» κάθε 5 λεπτά (πριν 30 δευτ.) και αμέσως όταν η εφαρμογή ξαναφαίνεται· «είμαι ακόμα εδώ» κάθε 10 λεπτά (πριν 4). Η αποθήκευση στο cloud ελέγχει πάντα πρώτα τη συσκευή (όπως πριν). Ιερές ίδιες. -->
+<!-- HYGIENE PRO CUSTOMER APP v10.3.27 -->
+<!-- v10.3.27: όταν η βάση απαντά ΚΑΘΑΡΑ «ο πελάτης δεν υπάρχει» (ούτε κάρτα άδειας ούτε στη λίστα πελατών) → κλείδωμα. Έτσι η 🗑️ Διαγραφή στο CRM κλειδώνει, κωδικός χωρίς πελάτη δεν γίνεται δεκτός, Αναστολή+Διαγραφή δεν ξεκλειδώνει. ΧΩΡΙΣ internet/απάντηση: συνεχίζει όπως πριν. Ιερές ίδιες. -->
 <!-- v10.3.25: Στήσιμο - στο Βήμα 2 ο τεχνικός τσεκάρει τους χώρους καθαριότητας του τύπου καταστήματος (πριν: 4 γενικοί). Μόνο για καινούργιο Στήσιμο· υπάρχουσες ρυθμίσεις/καταγραφές δεν αγγίζονται. Το «ΣΥΝΕΧΕΙΑ» του Βήματος 2 δεν προχωράει αν λείπει κάτι. Ιερές ίδιες. -->
 <!-- v10.3.24: Παρουσία - «Μέσα τώρα» όσο η εφαρμογή είναι ανοιχτή (και πίσω από άλλο παράθυρο)· «κλειστή» μόνο όταν κλείνει. Ιερές ίδιες. -->
 <!-- v10.3.23: Στάδιο 3 - η εφαρμογή διαβάζει πρώτα την «κάρτα άδειας» (licenses/τηλέφωνο), αλλιώς τον παλιό τρόπο. Παρουσία: ενημερώνει το CRM αν είναι ανοιχτή και πότε άνοιξε τελευταία φορά (presence/customer_τηλέφωνο). Ιερές συναρτήσεις ίδιες. -->
@@ -20,7 +20,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hygiene Pro System v10.3.26</title>
+    <title>Hygiene Pro System v10.3.27</title>
     
     <!-- LZ-String Compression Library -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
@@ -36,7 +36,7 @@
     <!-- v10.3.14: AUTO-CACHE-CLEAR - Καθαρίζει cache όταν αλλάζει η έκδοση -->
     <script>
         (function() {
-            const CURRENT_VERSION = '10.3.26';
+            const CURRENT_VERSION = '10.3.27';
             const STORED_VERSION = localStorage.getItem('hygiene_app_version');
 
             if (STORED_VERSION !== CURRENT_VERSION) {
@@ -2524,6 +2524,8 @@
             if (hpCard === 'timeout') {
                 return { exists: true, suspended: false, isDemo: false };   // δεν απαντά - συνεχίζει κανονικά, όπως πριν
             }
+            // ✅ v10.3.27: 'missing' = η βάση ΑΠΑΝΤΗΣΕ «δεν υπάρχει κάρτα άδειας» (δεν είναι πρόβλημα σύνδεσης)
+            const hpCardMissing = (hpCard === 'missing');
             try {
                 console.log('🔍 [v10.3.14] FAST CRM check:', cleanPhone);
 
@@ -2545,10 +2547,21 @@
                     return { exists: true, suspended: false, isDemo: customer.isDemo === true, companyName: customer.companyName || '' };   // v10.3.21: + επωνυμία
                 }
 
+                // ✅ v10.3.27: καθαρό «δεν υπάρχει» ΚΑΙ από την κάρτα ΚΑΙ από τη λίστα πελατών → κλείδωμα
+                if (hpCardMissing) {
+                    console.log('❌ [v10.3.27] Ούτε κάρτα άδειας ούτε πελάτης στη βάση - ο πελάτης ΔΕΝ υπάρχει');
+                    return { exists: false, suspended: false, isDemo: false };
+                }
                 // Not found - allow anyway (network might be bad)
                 console.log('⚠️ Not found - allowing offline');
                 return { exists: true, suspended: false, isDemo: false };
             } catch (e) {
+                // ✅ v10.3.27: η κάρτα είπε καθαρά «δεν υπάρχει» και η λίστα πελατών είναι «μόνο για admin»
+                // (Στάδιο 3 - βήμα 3: permission-denied = καθαρή απάντηση της βάσης, όχι πρόβλημα internet) → κλείδωμα
+                if (hpCardMissing && e && (e.code === 'permission-denied' || /permission/i.test(String(e.message || '')))) {
+                    console.log('❌ [v10.3.27] Δεν υπάρχει κάρτα άδειας (η λίστα πελατών είναι μόνο για admin) - ο πελάτης ΔΕΝ υπάρχει');
+                    return { exists: false, suspended: false, isDemo: false };
+                }
                 console.log('⚠️ Error:', e.message, '- allowing offline');
                 return { exists: true, suspended: false, isDemo: false };
             }
