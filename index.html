@@ -1,5 +1,6 @@
 <!DOCTYPE html>
-<!-- HYGIENE PRO CUSTOMER APP v10.3.25 -->
+<!-- HYGIENE PRO CUSTOMER APP v10.3.26 -->
+<!-- v10.3.26: λιγότερη κατανάλωση Firebase - έλεγχος «μία συσκευή» κάθε 5 λεπτά (πριν 30 δευτ.) και αμέσως όταν η εφαρμογή ξαναφαίνεται· «είμαι ακόμα εδώ» κάθε 10 λεπτά (πριν 4). Η αποθήκευση στο cloud ελέγχει πάντα πρώτα τη συσκευή (όπως πριν). Ιερές ίδιες. -->
 <!-- v10.3.25: Στήσιμο - στο Βήμα 2 ο τεχνικός τσεκάρει τους χώρους καθαριότητας του τύπου καταστήματος (πριν: 4 γενικοί). Μόνο για καινούργιο Στήσιμο· υπάρχουσες ρυθμίσεις/καταγραφές δεν αγγίζονται. Το «ΣΥΝΕΧΕΙΑ» του Βήματος 2 δεν προχωράει αν λείπει κάτι. Ιερές ίδιες. -->
 <!-- v10.3.24: Παρουσία - «Μέσα τώρα» όσο η εφαρμογή είναι ανοιχτή (και πίσω από άλλο παράθυρο)· «κλειστή» μόνο όταν κλείνει. Ιερές ίδιες. -->
 <!-- v10.3.23: Στάδιο 3 - η εφαρμογή διαβάζει πρώτα την «κάρτα άδειας» (licenses/τηλέφωνο), αλλιώς τον παλιό τρόπο. Παρουσία: ενημερώνει το CRM αν είναι ανοιχτή και πότε άνοιξε τελευταία φορά (presence/customer_τηλέφωνο). Ιερές συναρτήσεις ίδιες. -->
@@ -19,7 +20,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hygiene Pro System v10.3.25</title>
+    <title>Hygiene Pro System v10.3.26</title>
     
     <!-- LZ-String Compression Library -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
@@ -35,7 +36,7 @@
     <!-- v10.3.14: AUTO-CACHE-CLEAR - Καθαρίζει cache όταν αλλάζει η έκδοση -->
     <script>
         (function() {
-            const CURRENT_VERSION = '10.3.25';
+            const CURRENT_VERSION = '10.3.26';
             const STORED_VERSION = localStorage.getItem('hygiene_app_version');
 
             if (STORED_VERSION !== CURRENT_VERSION) {
@@ -2493,7 +2494,8 @@
             if (hpPresenceTimer) return;
             hpPresencePing('open');
             // v10.3.24: όσο είναι ανοιχτή (και πίσω από άλλο παράθυρο, όπου συνεχίζει να γράφει) → «Μέσα τώρα»
-            hpPresenceTimer = setInterval(() => hpPresencePing('open'), 4 * 60 * 1000);
+            // v10.3.26: κάθε 10 λεπτά (πριν: 4) - το CRM v29 δείχνει «Μέσα τώρα» έως 12 λεπτά από το τελευταίο σήμα
+            hpPresenceTimer = setInterval(() => hpPresencePing('open'), 10 * 60 * 1000);
             document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') hpPresencePing('open'); });
             window.addEventListener('pagehide', () => hpPresencePing('closed'));
         }
@@ -5041,14 +5043,19 @@
             updateFirebaseStatus();
             
             // ☁️ Start session check interval
-            setInterval(async () => {
+            // v10.3.26: κάθε 5 λεπτά (πριν: 30 δευτ. = 120 αναγνώσεις Firebase την ώρα) + αμέσως όταν η εφαρμογή ξαναφαίνεται.
+            // Η προστασία στο cloud ΔΕΝ αλλάζει: η saveToFirebase ελέγχει τη συσκευή πριν από ΚΑΘΕ αποθήκευση.
+            const hpSessionCheck = async () => {
+                if (window.hpDeviceLocked) return;   // ήδη κλειδωμένη - δεν χρειάζεται άλλος έλεγχος
                 if (firebaseReady && customerDocId) {
                     const valid = await checkSessionValid();
                     if (!valid) {
                         showDeviceLocked();
                     }
                 }
-            }, 30000); // Check every 30 seconds
+            };
+            setInterval(hpSessionCheck, 5 * 60 * 1000); // v10.3.26: κάθε 5 λεπτά
+            document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') hpSessionCheck(); });
             
             showAlert('✅ Καλώς ήρθατε!', 'Το σύστημα είναι έτοιμο', 'success');
         }
